@@ -6,6 +6,8 @@ import type {
   School,
   Student,
   VirtualClassAttendance,
+  VirtualClassAttendanceSource,
+  VirtualClassAttendanceStatus,
   VirtualClassPlatform,
   VirtualClassSession,
 } from '../../types/domain';
@@ -30,6 +32,128 @@ export const VIRTUAL_STATUS_LABELS: Record<VirtualClassLiveStatus, string> = {
   scheduled: 'برنامه‌ریزی‌شده',
   ended: 'پایان‌یافته',
 };
+
+export const VIRTUAL_ATTENDANCE_STATUS_META: Record<
+  VirtualClassAttendanceStatus,
+  {
+    labelFa: string;
+    badgeClass: string;
+    printColor: string;
+  }
+> = {
+  present: {
+    labelFa: 'حاضر',
+    badgeClass:
+      'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800',
+    printColor: '#047857',
+  },
+  late: {
+    labelFa: 'تأخیر',
+    badgeClass:
+      'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800',
+    printColor: '#b45309',
+  },
+  early_exit: {
+    labelFa: 'خروج زودهنگام',
+    badgeClass:
+      'bg-orange-50 text-orange-800 border-orange-200 dark:bg-orange-950/50 dark:text-orange-300 dark:border-orange-800',
+    printColor: '#c2410c',
+  },
+  absent: {
+    labelFa: 'غایب',
+    badgeClass:
+      'bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800',
+    printColor: '#be123c',
+  },
+};
+
+export interface ResolvedVirtualAttendance {
+  status: VirtualClassAttendanceStatus;
+  source: VirtualClassAttendanceSource | 'none';
+  isTeacherEdited: boolean;
+  isEffectivePresent: boolean;
+  hasAutoJoinTime: boolean;
+  autoJoinTimeHm: string;
+  teacherNote?: string;
+  overrideByName?: string;
+  labelFa: string;
+}
+
+export function resolveVirtualAttendanceStatus(
+  att?: VirtualClassAttendance
+): ResolvedVirtualAttendance {
+  if (!att) {
+    return {
+      status: 'absent',
+      source: 'none',
+      isTeacherEdited: false,
+      isEffectivePresent: false,
+      hasAutoJoinTime: false,
+      autoJoinTimeHm: '',
+      labelFa: VIRTUAL_ATTENDANCE_STATUS_META.absent.labelFa,
+    };
+  }
+  const status: VirtualClassAttendanceStatus = att.status ?? 'present';
+  const source: VirtualClassAttendanceSource = att.source ?? 'auto_join';
+  const isTeacherEdited = source === 'teacher_override';
+  const autoJoinTimeHm = (att.joinedAtTimeHm ?? '').trim();
+  const hasAutoJoinTime = autoJoinTimeHm.length > 0;
+  const isEffectivePresent = status === 'present' || status === 'late';
+  const baseLabel = VIRTUAL_ATTENDANCE_STATUS_META[status].labelFa;
+
+  return {
+    status,
+    source,
+    isTeacherEdited,
+    isEffectivePresent,
+    hasAutoJoinTime,
+    autoJoinTimeHm,
+    teacherNote: att.teacherNote,
+    overrideByName: att.overrideByName,
+    labelFa: baseLabel,
+  };
+}
+
+export interface VirtualSessionAttendanceSummary {
+  present: number;
+  late: number;
+  earlyExit: number;
+  absent: number;
+  effectivePresent: number;
+  teacherEditedCount: number;
+  total: number;
+}
+
+export function summarizeVirtualSessionAttendance(
+  classStudents: Pick<Student, 'id'>[],
+  attendanceRecords: VirtualClassAttendance[]
+): VirtualSessionAttendanceSummary {
+  const attMap = new Map(attendanceRecords.map((a) => [a.studentId, a]));
+  let present = 0;
+  let late = 0;
+  let earlyExit = 0;
+  let absent = 0;
+  let teacherEditedCount = 0;
+
+  for (const st of classStudents) {
+    const resolved = resolveVirtualAttendanceStatus(attMap.get(st.id));
+    if (resolved.isTeacherEdited) teacherEditedCount += 1;
+    if (resolved.status === 'present') present += 1;
+    else if (resolved.status === 'late') late += 1;
+    else if (resolved.status === 'early_exit') earlyExit += 1;
+    else absent += 1;
+  }
+
+  return {
+    present,
+    late,
+    earlyExit,
+    absent,
+    effectivePresent: present + late,
+    teacherEditedCount,
+    total: classStudents.length,
+  };
+}
 
 export function validateVirtualClassUrl(rawUrl: string): {
   valid: boolean;
@@ -109,20 +233,29 @@ export function buildVirtualAttendancePrintHtml(params: {
 }): string {
   const { session, className, classStudents, attendanceRecords, school } = params;
   const attMap = new Map(attendanceRecords.map((a) => [a.studentId, a]));
+  const summary = summarizeVirtualSessionAttendance(classStudents, attendanceRecords);
 
-  const presentCount = classStudents.filter((s) => attMap.has(s.id)).length;
   const rowsHtml = classStudents
     .map((student, idx) => {
-      const att = attMap.get(student.id);
+      const resolved = resolveVirtualAttendanceStatus(attMap.get(student.id));
+      const meta = VIRTUAL_ATTENDANCE_STATUS_META[resolved.status];
+      const statusText = resolved.isTeacherEdited
+        ? `${resolved.labelFa} (ویرایش معلم)`
+        : resolved.status === 'present'
+          ? 'حاضر (ورود آنلاین)'
+          : resolved.labelFa;
       return `<tr>
         <td style="border:1px solid #cbd5e1; padding:6px 8px; text-align:center;">${toPersianDigits(idx + 1)}</td>
         <td style="border:1px solid #cbd5e1; padding:6px 8px; font-weight:700;">${escapeHtml(student.fullName)}</td>
         <td style="border:1px solid #cbd5e1; padding:6px 8px; text-align:center;">${escapeHtml(toPersianDigits(student.studentCode))}</td>
-        <td style="border:1px solid #cbd5e1; padding:6px 8px; text-align:center; font-weight:700; color:${att ? '#047857' : '#be123c'};">
-          ${att ? 'حاضر (ورود آنلاین)' : 'غایب'}
+        <td style="border:1px solid #cbd5e1; padding:6px 8px; text-align:center; font-weight:700; color:${meta.printColor};">
+          ${escapeHtml(statusText)}
         </td>
         <td style="border:1px solid #cbd5e1; padding:6px 8px; text-align:center;">
-          ${att ? escapeHtml(toPersianDigits(att.joinedAtTimeHm)) : '—'}
+          ${resolved.hasAutoJoinTime ? escapeHtml(toPersianDigits(resolved.autoJoinTimeHm)) : '—'}
+        </td>
+        <td style="border:1px solid #cbd5e1; padding:6px 8px;">
+          ${resolved.teacherNote ? escapeHtml(resolved.teacherNote) : '—'}
         </td>
       </tr>`;
     })
@@ -152,8 +285,8 @@ export function buildVirtualAttendancePrintHtml(params: {
             <td style="border:1px solid #cbd5e1; padding:6px 10px;">${escapeHtml(toPersianDigits(session.jalaliDate))} · ساعت ${escapeHtml(toPersianDigits(session.startTimeHm))} (${toPersianDigits(session.durationMinutes)} دقیقه)</td>
             <td style="border:1px solid #cbd5e1; padding:6px 10px; background:#f8fafc; font-weight:700;">بستر برگزاری</td>
             <td style="border:1px solid #cbd5e1; padding:6px 10px;">${escapeHtml(VIRTUAL_CLASS_PLATFORMS[session.platform].labelFa)}</td>
-            <td style="border:1px solid #cbd5e1; padding:6px 10px; background:#f8fafc; font-weight:700;">آمار حضور</td>
-            <td style="border:1px solid #cbd5e1; padding:6px 10px; font-weight:700;">${toPersianDigits(presentCount)} از ${toPersianDigits(classStudents.length)} نفر</td>
+            <td style="border:1px solid #cbd5e1; padding:6px 10px; background:#f8fafc; font-weight:700;">خلاصه آمار</td>
+            <td style="border:1px solid #cbd5e1; padding:6px 10px; font-weight:700;">حاضر: ${toPersianDigits(summary.present)} · تأخیر: ${toPersianDigits(summary.late)} · خروج زودهنگام: ${toPersianDigits(summary.earlyExit)} · غایب: ${toPersianDigits(summary.absent)}</td>
           </tr>
         </tbody>
       </table>
@@ -161,11 +294,12 @@ export function buildVirtualAttendancePrintHtml(params: {
       <table style="width:100%; border-collapse:collapse;">
         <thead>
           <tr style="background:#f1f5f9;">
-            <th style="border:1px solid #cbd5e1; padding:7px 8px; width:46px;">ردیف</th>
+            <th style="border:1px solid #cbd5e1; padding:7px 8px; width:42px;">ردیف</th>
             <th style="border:1px solid #cbd5e1; padding:7px 8px;">نام و نام خانوادگی دانش‌آموز</th>
-            <th style="border:1px solid #cbd5e1; padding:7px 8px; width:110px;">کد دانش‌آموزی</th>
-            <th style="border:1px solid #cbd5e1; padding:7px 8px; width:130px;">وضعیت حضور</th>
-            <th style="border:1px solid #cbd5e1; padding:7px 8px; width:110px;">ساعت کلیک ورود</th>
+            <th style="border:1px solid #cbd5e1; padding:7px 8px; width:96px;">کد دانش‌آموزی</th>
+            <th style="border:1px solid #cbd5e1; padding:7px 8px; width:145px;">وضعیت نهایی</th>
+            <th style="border:1px solid #cbd5e1; padding:7px 8px; width:95px;">ورود خودکار</th>
+            <th style="border:1px solid #cbd5e1; padding:7px 8px;">توضیحات معلم</th>
           </tr>
         </thead>
         <tbody>${rowsHtml}</tbody>

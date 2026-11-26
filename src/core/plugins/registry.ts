@@ -17,7 +17,6 @@ import { homeworkManifest } from '../../plugins/homework/manifest';
 import { mediaHubManifest } from '../../plugins/media-hub/manifest';
 import { mockExamsManifest } from '../../plugins/mock-exams/manifest';
 import { notificationTemplatesManifest } from '../../plugins/notification-templates/manifest';
-import { onlineClassroomManifest } from '../../plugins/online-classroom/manifest';
 import { onlineExamsManifest } from '../../plugins/online-exams/manifest';
 import { parentPortalManifest } from '../../plugins/parent-portal/manifest';
 import { parentStaffChatManifest } from '../../plugins/parent-staff-chat/manifest';
@@ -359,7 +358,6 @@ const PHASE2_ADDONS: PluginManifest[] = [
 // Phase 3 & 3.5 Digital Learning, Online Assessment & Private Parent-Staff Communication Add-ons
 const PHASE3_ADDONS: PluginManifest[] = [
   flippedVideoManifest,
-  onlineClassroomManifest,
   onlineExamsManifest,
   parentStaffChatManifest,
 ];

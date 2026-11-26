@@ -304,7 +304,7 @@ export const Step4ReviewAndQuarantine: React.FC<Step4ReviewAndQuarantineProps> =
                 : 'هیچ ردیف خطاداری در قرنطینه وجود ندارد.'}
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="w-full max-w-full overflow-x-auto">
             <table className="w-full text-right text-xs border-collapse">
               <thead className="bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700">
                 <tr>

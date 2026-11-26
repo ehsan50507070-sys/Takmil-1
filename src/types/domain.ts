@@ -2261,6 +2261,9 @@ export interface VirtualClassSession extends Phase9CRelationalBase {
   handoutTitle?: string;
 }
 
+export type VirtualClassAttendanceStatus = 'present' | 'absent' | 'early_exit' | 'late';
+export type VirtualClassAttendanceSource = 'auto_join' | 'teacher_override';
+
 export interface VirtualClassAttendance extends Phase9CRelationalBase {
   sessionId: string;
   classId: string;
@@ -2269,6 +2272,12 @@ export interface VirtualClassAttendance extends Phase9CRelationalBase {
   joinedAtIso: string;
   joinedAtJalali: string;
   joinedAtTimeHm: string;
+  status?: VirtualClassAttendanceStatus;
+  source?: VirtualClassAttendanceSource;
+  teacherNote?: string;
+  overrideByUserId?: string;
+  overrideByName?: string;
+  overrideAtIso?: string;
 }
 
 // ============================================================================

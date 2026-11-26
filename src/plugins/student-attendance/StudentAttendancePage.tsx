@@ -333,7 +333,7 @@ export const StudentAttendancePage: React.FC = () => {
                     هیچ مورد غیبت، تاخیر یا یادداشت خاصی برای فرزند شما ثبت نشده است (حضور کامل).
                   </div>
                 ) : (
-                  <div className="overflow-x-auto">
+                  <div className="w-full max-w-full overflow-x-auto">
                     <table className="w-full text-right text-sm border-collapse">
                       <thead>
                         <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">

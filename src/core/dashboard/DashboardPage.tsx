@@ -36,6 +36,10 @@ import { PrintButtons } from '../print/PrintButtons';
 import { useRouter } from '../router/RouterContext';
 import { PortalQuickSearchBar } from '../subjects/PortalQuickSearchBar';
 import { buildSubjectRoute, collectSubjectsForContext } from '../subjects/subjectHelpers';
+import {
+  computeVirtualClassLiveStatus,
+  resolveVirtualAttendanceStatus,
+} from '../../services/phase9c/virtualClassService';
 
 interface SmartAlert {
   id: string;
@@ -92,8 +96,8 @@ export const DashboardPage: React.FC = () => {
     studentRewards,
     flippedLessons,
     flippedTelemetry,
-    onlineClassSessions,
-    onlineClassAttendance,
+    virtualClassSessions,
+    virtualClassAttendance,
     onlineExams,
     onlineExamSubmissions,
     mockExams,
@@ -315,7 +319,12 @@ export const DashboardPage: React.FC = () => {
     const publishedExams = onlineExams.filter((e) => e.status === 'published');
     const submittedExamIds = new Set(onlineExamSubmissions.map((s) => s.examId));
     const pendingExamsCount = publishedExams.filter((e) => !submittedExamIds.has(e.id)).length;
-    const liveOrUpcomingSessions = onlineClassSessions.filter((s) => s.status !== 'ended');
+    const studentVirtualSessions = linkedStudent
+      ? virtualClassSessions.filter((s) => s.classId === linkedStudent.classId)
+      : virtualClassSessions;
+    const liveOrUpcomingSessions = studentVirtualSessions.filter(
+      (s) => computeVirtualClassLiveStatus(s) !== 'ended'
+    );
 
     return (
       <div className="space-y-6" data-testid="student-dashboard">
@@ -527,19 +536,19 @@ export const DashboardPage: React.FC = () => {
               </button>
             )}
 
-            {isPluginEnabled('online-classroom') && (
+            {isPluginEnabled('virtual-classes') && (
               <button
                 type="button"
-                onClick={() => navigate('/online-classroom')}
+                onClick={() => navigate('/virtual-classes')}
                 className="text-right rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-sky-400 dark:hover:border-sky-700 p-5 transition-colors flex items-start justify-between gap-4"
               >
                 <div className="space-y-1.5">
                   <div className="inline-flex items-center gap-2 text-base font-bold text-slate-900 dark:text-slate-100">
                     <Video className="w-5 h-5 text-sky-600 dark:text-sky-400" />
-                    <span>کلاس آنلاین</span>
+                    <span>کلاس‌های مجازی</span>
                   </div>
                   <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">
-                    مشاهده برنامه جلسات آنلاین کلاس و ورود با ثبت خودکار حضور.
+                    مشاهده برنامه جلسات کلاس مجازی، ورود با ثبت خودکار حضور و آرشیو فیلم و جزوه.
                   </p>
                 </div>
                 <ArrowLeft className="w-5 h-5 text-slate-400 shrink-0 mt-1" />
@@ -642,7 +651,18 @@ export const DashboardPage: React.FC = () => {
           ) / 10
         : null;
 
-    const onlinePresentCount = onlineClassAttendance.filter((a) => a.status === 'present').length;
+    const linkedVirtualSessions = linkedStudent
+      ? virtualClassSessions.filter((s) => s.classId === linkedStudent.classId)
+      : virtualClassSessions;
+    const onlinePresentCount = linkedStudent
+      ? linkedVirtualSessions.filter((s) => {
+          const att = virtualClassAttendance.find(
+            (a) => a.sessionId === s.id && a.studentId === linkedStudent.id
+          );
+          return resolveVirtualAttendanceStatus(att).isEffectivePresent;
+        }).length
+      : virtualClassAttendance.filter((a) => resolveVirtualAttendanceStatus(a).isEffectivePresent)
+          .length;
     const hwSubmittedCount = homeworkSubmissions.length;
     const hwTotalCount = homeworkAssignments.length;
     const flippedCompletedCount = flippedTelemetry.filter((t) => Boolean(t.microQuizAttempt)).length;
@@ -866,8 +886,8 @@ export const DashboardPage: React.FC = () => {
                         وضعیت ۴ زنگ امروز ({formatJalaliDisplay(defaultWorkdayJalali, true)})
                       </h2>
                       <p className="text-xs text-slate-500 dark:text-slate-400">
-                        حضور آنلاین ثبت‌شده: {toPersianDigits(onlinePresentCount)} جلسه از{' '}
-                        {toPersianDigits(onlineClassSessions.length)} جلسه کلاس.
+                        حضور در کلاس‌های مجازی: {toPersianDigits(onlinePresentCount)} جلسه از{' '}
+                        {toPersianDigits(linkedVirtualSessions.length)} جلسه کلاس.
                       </p>
                     </div>
                   </div>
@@ -882,13 +902,13 @@ export const DashboardPage: React.FC = () => {
                         <ArrowLeft className="w-4 h-4" />
                       </button>
                     )}
-                    {isPluginEnabled('online-classroom') && (
+                    {isPluginEnabled('virtual-classes') && (
                       <button
                         type="button"
-                        onClick={() => navigate('/online-classroom')}
+                        onClick={() => navigate('/virtual-classes')}
                         className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold px-3.5 py-2 transition-colors whitespace-nowrap"
                       >
-                        <span>گزارش حضور آنلاین</span>
+                        <span>کلاس‌های مجازی</span>
                       </button>
                     )}
                   </div>
@@ -1064,12 +1084,12 @@ export const DashboardPage: React.FC = () => {
                       </td>
                     </tr>
                     <tr>
-                      <td className="font-bold">حضور در کلاس‌های آنلاین</td>
+                      <td className="font-bold">حضور در کلاس‌های مجازی</td>
                       <td>
                         {toPersianDigits(onlinePresentCount)} از{' '}
-                        {toPersianDigits(onlineClassSessions.length)} جلسه
+                        {toPersianDigits(linkedVirtualSessions.length)} جلسه
                       </td>
-                      <td>بر اساس گزارش رسمی ورود دانش‌آموز به کلاس آنلاین</td>
+                      <td>بر اساس ثبت ورود خودکار و تأیید/ویرایش معلم در کلاس‌های مجازی</td>
                     </tr>
                     <tr>
                       <td className="font-bold">نمرات و کارنامه توصیفی</td>

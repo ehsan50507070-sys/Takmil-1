@@ -346,7 +346,7 @@ export const OfficeAutomationPage: React.FC = () => {
       </div>
 
       {/* 5 Cartable Tabs */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 border-b border-slate-200 dark:border-slate-800">
+      <div className="w-full overflow-x-auto no-scrollbar flex flex-nowrap items-center gap-2 pb-1 border-b border-slate-200 dark:border-slate-800">
         {cartables.map((tab) => {
           const isActive = activeTab === tab.id;
           return (
@@ -357,7 +357,7 @@ export const OfficeAutomationPage: React.FC = () => {
                 setActiveTab(tab.id);
                 setSelectedLetterId(null);
               }}
-              className={`min-h-[42px] inline-flex items-center gap-2 rounded-t-xl px-3.5 py-2 text-xs sm:text-sm font-bold border-b-2 transition-colors whitespace-nowrap ${
+              className={`shrink-0 min-h-[42px] inline-flex items-center gap-2 rounded-t-xl px-3.5 py-2 text-xs sm:text-sm font-bold border-b-2 transition-colors whitespace-nowrap ${
                 isActive
                   ? 'border-[#1e3a5f] dark:border-sky-400 text-[#1e3a5f] dark:text-sky-400 bg-slate-50/70 dark:bg-slate-900'
                   : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'

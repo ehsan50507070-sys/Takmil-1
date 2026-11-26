@@ -33,6 +33,7 @@ const ROUTE_ALIASES: Record<string, string> = {
   '/leave': '/leave-exit',
   '/counselor': '/counseling',
   '/virtual-class': '/virtual-classes',
+  '/online-classroom': '/virtual-classes',
   '/portal-cms': '/public-portal-cms',
   '/cms': '/public-portal-cms',
   '/automation': '/office-automation',

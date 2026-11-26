@@ -708,6 +708,12 @@ export function authorizeMutation(
           reasonFa: 'ثبت حضور هوشمند در کلاس مجازی فقط برای خود دانش‌آموز مجاز است.',
         };
       }
+      if (att.source === 'teacher_override' || (att.status && att.status !== 'present')) {
+        return {
+          allowed: false,
+          reasonFa: 'تغییر وضعیت یا ویرایش حضور و غیاب کلاس مجازی صرفاً بر عهده معلم و مدیریت مدرسه است.',
+        };
+      }
       return { allowed: true };
     }
 

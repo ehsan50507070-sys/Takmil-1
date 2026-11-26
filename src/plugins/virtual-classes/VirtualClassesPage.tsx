@@ -5,12 +5,19 @@ import {
   BookOpen,
   CalendarClock,
   CheckCircle2,
+  Clock,
+  Edit3,
   ExternalLink,
   FileText,
   Film,
+  LogOut,
+  MessageSquare,
   Plus,
   Radio,
+  Save,
   Trash2,
+  UserCheck,
+  UserX,
   Users,
 } from 'lucide-react';
 import { useSchoolData } from '../../core/data/DataContext';
@@ -21,12 +28,19 @@ import { getTodayJalali } from '../../lib/jalali';
 import {
   buildVirtualAttendancePrintHtml,
   computeVirtualClassLiveStatus,
+  resolveVirtualAttendanceStatus,
+  summarizeVirtualSessionAttendance,
   validateVirtualClassUrl,
+  VIRTUAL_ATTENDANCE_STATUS_META,
   VIRTUAL_CLASS_PLATFORMS,
   VIRTUAL_STATUS_LABELS,
   type VirtualClassLiveStatus,
 } from '../../services/phase9c/virtualClassService';
-import type { VirtualClassPlatform, VirtualClassSession } from '../../types/domain';
+import type {
+  VirtualClassAttendanceStatus,
+  VirtualClassPlatform,
+  VirtualClassSession,
+} from '../../types/domain';
 
 const STATUS_SORT_ORDER: Record<VirtualClassLiveStatus, number> = {
   live: 0,
@@ -64,6 +78,7 @@ export const VirtualClassesPage: React.FC = () => {
     upsertVirtualClassSession,
     softDeleteVirtualClassSession,
     recordVirtualClassJoinAttendance,
+    upsertVirtualClassAttendanceOverride,
   } = useSchoolData();
 
   const { navigate } = useRouter();
@@ -101,6 +116,9 @@ export const VirtualClassesPage: React.FC = () => {
 
   // Attendee drawer & Archive drawer state (per sessionId)
   const [openAttendanceId, setOpenAttendanceId] = useState<string | null>(null);
+  const [noteOpenKey, setNoteOpenKey] = useState<string | null>(null);
+  const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
+  const [savingAttKey, setSavingAttKey] = useState<string | null>(null);
   const [editingArchiveId, setEditingArchiveId] = useState<string | null>(null);
   const [recUrlDraft, setRecUrlDraft] = useState<string>('');
   const [recTitleDraft, setRecTitleDraft] = useState<string>('');
@@ -186,18 +204,27 @@ export const VirtualClassesPage: React.FC = () => {
     let liveCount = 0;
     let soonCount = 0;
     let archivedCount = 0;
+    const scopedSessionIds = new Set<string>();
     for (const item of enrichedSessions) {
+      scopedSessionIds.add(item.session.id);
       if (item.liveStatus === 'live') liveCount += 1;
       if (item.liveStatus === 'soon') soonCount += 1;
       if (item.session.recordingUrl || item.session.handoutUrl) archivedCount += 1;
+    }
+    let effectiveAttendance = 0;
+    for (const att of virtualClassAttendance) {
+      if (!scopedSessionIds.has(att.sessionId)) continue;
+      if (resolveVirtualAttendanceStatus(att).isEffectivePresent) {
+        effectiveAttendance += 1;
+      }
     }
     return {
       liveCount,
       soonCount,
       archivedCount,
-      totalAttendance: virtualClassAttendance.length,
+      totalAttendance: effectiveAttendance,
     };
-  }, [enrichedSessions, virtualClassAttendance.length]);
+  }, [enrichedSessions, virtualClassAttendance]);
 
   const handleScheduleSession = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -313,40 +340,69 @@ export const VirtualClassesPage: React.FC = () => {
     }
   };
 
+  const handleTeacherAttendanceOverride = async (params: {
+    sessionId: string;
+    studentId: string;
+    studentName: string;
+    status: VirtualClassAttendanceStatus;
+    teacherNote?: string;
+  }) => {
+    const key = `${params.sessionId}:${params.studentId}`;
+    setSavingAttKey(key);
+    try {
+      const res = await upsertVirtualClassAttendanceOverride({
+        sessionId: params.sessionId,
+        studentId: params.studentId,
+        status: params.status,
+        teacherNote: params.teacherNote,
+      });
+      if (!res.ok) {
+        setFeedback({ type: 'err', text: res.errorFa || 'خطا در ویرایش وضعیت حضور دانش‌آموز.' });
+        return;
+      }
+      setFeedback({
+        type: 'ok',
+        text: `وضعیت «${params.studentName}» به «${VIRTUAL_ATTENDANCE_STATUS_META[params.status].labelFa}» (ویرایش معلم) به‌روزرسانی شد.`,
+      });
+    } finally {
+      setSavingAttKey(null);
+    }
+  };
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 w-full max-w-full min-w-0">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4 dark:border-slate-800">
-        <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-200 pb-4 dark:border-slate-800">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900">
             <Radio className="h-5 w-5" />
           </div>
-          <div>
-            <h1 className="text-xl font-extrabold text-slate-900 dark:text-slate-50">
-              هاب کلاس‌های مجازی و حضور هوشمند
+          <div className="min-w-0">
+            <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-slate-50">
+              کلاس‌های مجازی
             </h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              {activeSchool.name} · اتصال مستقیم به بسترهای آنلاین و آرشیو خودکار در داشبورد دروس
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              {activeSchool.name} · اتصال مستقیم به بسترهای آنلاین، حضور خودکار، کنترل حضور توسط معلم و آرشیو دروس
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => navigate('/subjects')}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
           >
-            <BookOpen className="h-4 w-4" />
+            <BookOpen className="h-4 w-4 shrink-0" />
             آرشیو دروس من
           </button>
           {canScheduleOrArchive && (
             <button
               type="button"
               onClick={() => setShowForm((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-slate-800 dark:bg-sky-600 dark:hover:bg-sky-500"
+              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white transition hover:bg-slate-800 dark:bg-sky-600 dark:hover:bg-sky-500"
             >
-              <Plus className="h-4 w-4" />
+              <Plus className="h-4 w-4 shrink-0" />
               زمان‌بندی کلاس مجازی جدید
             </button>
           )}
@@ -570,14 +626,14 @@ export const VirtualClassesPage: React.FC = () => {
       )}
 
       {/* Filters */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="w-full sm:w-auto overflow-x-auto no-scrollbar flex flex-nowrap items-center gap-2 pb-1">
           {(['all', 'live', 'soon', 'scheduled', 'ended'] as const).map((st) => (
             <button
               key={st}
               type="button"
               onClick={() => setStatusFilter(st)}
-              className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+              className={`shrink-0 whitespace-nowrap min-h-[40px] rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
                 statusFilter === st
                   ? 'bg-slate-900 text-white dark:bg-sky-600'
                   : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
@@ -590,9 +646,10 @@ export const VirtualClassesPage: React.FC = () => {
 
         {!isParentOrStudent && (
           <select
+            aria-label="فیلتر کلاس"
             value={classFilter}
             onChange={(e) => setClassFilter(e.target.value)}
-            className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+            className="w-full sm:w-auto min-h-[40px] rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
           >
             <option value="all">همه کلاس‌ها</option>
             {availableClasses.map((cls) => (
@@ -616,7 +673,9 @@ export const VirtualClassesPage: React.FC = () => {
             const classStudents = students.filter((s) => s.classId === vc.classId);
             const sessAttendance = attendanceBySessionId.get(vc.id) ?? [];
             const attMap = new Map(sessAttendance.map((a) => [a.studentId, a]));
+            const attSummary = summarizeVirtualSessionAttendance(classStudents, sessAttendance);
             const myAtt = linkedStudent ? attMap.get(linkedStudent.id) : undefined;
+            const myResolved = linkedStudent ? resolveVirtualAttendanceStatus(myAtt) : undefined;
             const isAttOpen = openAttendanceId === vc.id;
             const isArchEditing = editingArchiveId === vc.id;
 
@@ -631,7 +690,7 @@ export const VirtualClassesPage: React.FC = () => {
             return (
               <div
                 key={vc.id}
-                className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
+                className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900"
               >
                 <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-start">
                   <div className="space-y-1.5">
@@ -680,11 +739,33 @@ export const VirtualClassesPage: React.FC = () => {
                       <p className="text-xs text-slate-500 dark:text-slate-400">{vc.description}</p>
                     )}
 
-                    {/* Student/Parent Attendance Confirmation Line */}
-                    {isParentOrStudent && myAtt && (
-                      <div className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-400">
-                        <CheckCircle2 className="h-4 w-4" />
-                        حضور آنلاین در ساعت {toPersianDigits(myAtt.joinedAtTimeHm)} ثبت شده است
+                    {/* Student/Parent Attendance Status & Teacher Override Visibility */}
+                    {isParentOrStudent && myResolved && (myAtt || liveStatus === 'ended') && (
+                      <div className="pt-1 flex flex-wrap items-center gap-2 text-xs">
+                        <span
+                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-bold ${
+                            VIRTUAL_ATTENDANCE_STATUS_META[myResolved.status].badgeClass
+                          }`}
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                          <span>
+                            وضعیت حضور: {myResolved.labelFa}
+                            {myResolved.hasAutoJoinTime
+                              ? ` · ورود خودکار ساعت ${toPersianDigits(myResolved.autoJoinTimeHm)}`
+                              : ''}
+                          </span>
+                        </span>
+                        {myResolved.isTeacherEdited && (
+                          <span className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] font-bold text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-300">
+                            <Edit3 className="h-3 w-3 shrink-0" />
+                            ویرایش معلم
+                          </span>
+                        )}
+                        {myResolved.teacherNote && (
+                          <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                            توضیح معلم: {myResolved.teacherNote}
+                          </span>
+                        )}
                       </div>
                     )}
                   </div>
@@ -698,13 +779,13 @@ export const VirtualClassesPage: React.FC = () => {
                         target="_blank"
                         rel="noopener noreferrer"
                         onClick={() => handleStudentJoinClick(vc)}
-                        className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold text-white transition ${
+                        className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold text-white transition ${
                           liveStatus === 'live'
                             ? 'bg-emerald-600 hover:bg-emerald-700'
                             : 'bg-slate-900 hover:bg-slate-800 dark:bg-sky-600 dark:hover:bg-sky-500'
                         }`}
                       >
-                        <ExternalLink className="h-3.5 w-3.5" />
+                        <ExternalLink className="h-3.5 w-3.5 shrink-0" />
                         ورود به کلاس مجازی
                       </a>
                     )}
@@ -713,21 +794,28 @@ export const VirtualClassesPage: React.FC = () => {
                       <>
                         <button
                           type="button"
+                          data-testid={`vc-attendance-panel-btn-${vc.id}`}
                           onClick={() => setOpenAttendanceId(isAttOpen ? null : vc.id)}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 tabular-nums dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                          className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold tabular-nums transition ${
+                            isAttOpen
+                              ? 'border-slate-900 bg-slate-900 text-white dark:border-sky-500 dark:bg-sky-600'
+                              : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                          }`}
                         >
-                          <Users className="h-3.5 w-3.5" />
-                          حضور هوشمند ({toPersianDigits(sessAttendance.length)}/
-                          {toPersianDigits(classStudents.length)})
+                          <Users className="h-3.5 w-3.5 shrink-0" />
+                          <span>
+                            لیست حضور و غیاب این جلسه ({toPersianDigits(attSummary.effectivePresent)}/
+                            {toPersianDigits(attSummary.total)})
+                          </span>
                         </button>
                         <button
                           type="button"
                           onClick={() =>
                             isArchEditing ? setEditingArchiveId(null) : openArchiveEditor(vc)
                           }
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                          className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                         >
-                          <Archive className="h-3.5 w-3.5" />
+                          <Archive className="h-3.5 w-3.5 shrink-0" />
                           آرشیو فیلم / جزوه
                         </button>
                         <PrintIconButton
@@ -870,41 +958,255 @@ export const VirtualClassesPage: React.FC = () => {
                   </div>
                 )}
 
-                {/* Smart Click-to-Join Attendance Table (Teacher / Admin) */}
+                {/* Teacher / Principal / Deputy Attendance Management Panel */}
                 {isAttOpen && canScheduleOrArchive && (
-                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/40">
-                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                      <div className="text-xs font-extrabold text-slate-900 dark:text-slate-100">
-                        لیست حضور هوشمند دانش‌آموزان ({clsName})
+                  <div
+                    data-testid={`vc-attendance-panel-${vc.id}`}
+                    className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:p-4 space-y-3.5 dark:border-slate-800 dark:bg-slate-800/40"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-slate-200/80 dark:border-slate-700/80">
+                      <div>
+                        <div className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-slate-100">
+                          لیست حضور و غیاب این جلسه ({clsName})
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                          امکان لغو حضور خودکار، ثبت خروج زودهنگام، تأخیر یا حضور دستی با توضیح کوتاه
+                        </p>
                       </div>
-                      <div className="text-[11px] font-semibold text-slate-600 tabular-nums dark:text-slate-300">
-                        حاضر: {toPersianDigits(sessAttendance.length)} نفر · غایب:{' '}
-                        {toPersianDigits(Math.max(0, classStudents.length - sessAttendance.length))}{' '}
-                        نفر
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold tabular-nums">
+                        <span className="rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-1 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800">
+                          حاضر: {toPersianDigits(attSummary.present)}
+                        </span>
+                        <span className="rounded-lg bg-amber-50 text-amber-800 border border-amber-200 px-2 py-1 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800">
+                          تأخیر: {toPersianDigits(attSummary.late)}
+                        </span>
+                        <span className="rounded-lg bg-orange-50 text-orange-800 border border-orange-200 px-2 py-1 dark:bg-orange-950/50 dark:text-orange-300 dark:border-orange-800">
+                          خروج زودهنگام: {toPersianDigits(attSummary.earlyExit)}
+                        </span>
+                        <span className="rounded-lg bg-rose-50 text-rose-800 border border-rose-200 px-2 py-1 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800">
+                          غایب: {toPersianDigits(attSummary.absent)}
+                        </span>
                       </div>
                     </div>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                      {classStudents.map((st) => {
-                        const att = attMap.get(st.id);
-                        return (
-                          <div
-                            key={st.id}
-                            className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
-                          >
-                            <span className="font-semibold text-slate-800 dark:text-slate-100">
-                              {st.fullName}
-                            </span>
-                            {att ? (
-                              <span className="font-bold text-emerald-700 tabular-nums dark:text-emerald-400">
-                                ✓ {toPersianDigits(att.joinedAtTimeHm)}
-                              </span>
-                            ) : (
-                              <span className="text-slate-400">غایب</span>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
+
+                    {classStudents.length === 0 ? (
+                      <div className="text-center text-xs text-slate-500 py-4">
+                        دانش‌آموزی برای این کلاس ثبت نشده است.
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                        {classStudents.map((st) => {
+                          const att = attMap.get(st.id);
+                          const resolved = resolveVirtualAttendanceStatus(att);
+                          const meta = VIRTUAL_ATTENDANCE_STATUS_META[resolved.status];
+                          const rowKey = `${vc.id}:${st.id}`;
+                          const isBusy = savingAttKey === rowKey;
+                          const isNoteOpen = noteOpenKey === rowKey;
+                          const draftNote = noteDrafts[rowKey] ?? resolved.teacherNote ?? '';
+
+                          return (
+                            <div
+                              key={st.id}
+                              data-testid={`vc-att-student-${st.id}`}
+                              className="rounded-xl border border-slate-200 bg-white p-3 space-y-2.5 dark:border-slate-700 dark:bg-slate-900"
+                            >
+                              {/* Top Row: Student identity + status badge + teacher-edit badge */}
+                              <div className="flex flex-wrap items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="text-xs font-extrabold text-slate-900 dark:text-slate-100">
+                                    {st.fullName}
+                                  </div>
+                                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                                    <span>کد: {toPersianDigits(st.studentCode)}</span>
+                                    {resolved.hasAutoJoinTime ? (
+                                      <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                                        ورود خودکار: ساعت {toPersianDigits(resolved.autoJoinTimeHm)}
+                                      </span>
+                                    ) : (
+                                      <span>بدون کلیک ورود خودکار</span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                  <span
+                                    className={`inline-flex items-center rounded-lg border px-2 py-0.5 text-[11px] font-extrabold ${meta.badgeClass}`}
+                                  >
+                                    {resolved.labelFa}
+                                  </span>
+                                  {resolved.isTeacherEdited && (
+                                    <span
+                                      data-testid={`vc-teacher-edited-badge-${st.id}`}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-extrabold text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-300"
+                                    >
+                                      <Edit3 className="h-3 w-3 shrink-0" />
+                                      ویرایش معلم
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              {/* Saved Teacher Note Display */}
+                              {resolved.teacherNote && !isNoteOpen && (
+                                <div className="rounded-lg bg-slate-50 dark:bg-slate-800/70 px-2.5 py-1.5 text-[11px] text-slate-700 dark:text-slate-300 flex items-start gap-1.5">
+                                  <MessageSquare className="h-3.5 w-3.5 text-slate-400 shrink-0 mt-0.5" />
+                                  <span>{resolved.teacherNote}</span>
+                                </div>
+                              )}
+
+                              {/* 1-Click Teacher Controls */}
+                              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                {resolved.status !== 'present' && (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() =>
+                                      void handleTeacherAttendanceOverride({
+                                        sessionId: vc.id,
+                                        studentId: st.id,
+                                        studentName: st.fullName,
+                                        status: 'present',
+                                        teacherNote: draftNote,
+                                      })
+                                    }
+                                    className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1 text-[11px] font-bold text-emerald-800 transition dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300 disabled:opacity-50"
+                                  >
+                                    <UserCheck className="h-3.5 w-3.5 shrink-0" />
+                                    <span>ثبت حضور دستی</span>
+                                  </button>
+                                )}
+
+                                {resolved.status !== 'late' && (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() =>
+                                      void handleTeacherAttendanceOverride({
+                                        sessionId: vc.id,
+                                        studentId: st.id,
+                                        studentName: st.fullName,
+                                        status: 'late',
+                                        teacherNote: draftNote,
+                                      })
+                                    }
+                                    className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-800 transition dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300 disabled:opacity-50"
+                                  >
+                                    <Clock className="h-3.5 w-3.5 shrink-0" />
+                                    <span>تأخیر</span>
+                                  </button>
+                                )}
+
+                                {resolved.status !== 'early_exit' && (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() =>
+                                      void handleTeacherAttendanceOverride({
+                                        sessionId: vc.id,
+                                        studentId: st.id,
+                                        studentName: st.fullName,
+                                        status: 'early_exit',
+                                        teacherNote: draftNote,
+                                      })
+                                    }
+                                    className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-orange-200 bg-orange-50 hover:bg-orange-100 px-2.5 py-1 text-[11px] font-bold text-orange-800 transition dark:border-orange-800 dark:bg-orange-950/40 dark:text-orange-300 disabled:opacity-50"
+                                  >
+                                    <LogOut className="h-3.5 w-3.5 shrink-0" />
+                                    <span>خروج زودهنگام</span>
+                                  </button>
+                                )}
+
+                                {resolved.status !== 'absent' && (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() =>
+                                      void handleTeacherAttendanceOverride({
+                                        sessionId: vc.id,
+                                        studentId: st.id,
+                                        studentName: st.fullName,
+                                        status: 'absent',
+                                        teacherNote: draftNote,
+                                      })
+                                    }
+                                    className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 px-2.5 py-1 text-[11px] font-bold text-rose-800 transition dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300 disabled:opacity-50"
+                                  >
+                                    <UserX className="h-3.5 w-3.5 shrink-0" />
+                                    <span>لغو حضور (غایب)</span>
+                                  </button>
+                                )}
+
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (isNoteOpen) {
+                                      setNoteOpenKey(null);
+                                    } else {
+                                      setNoteDrafts((prev) => ({
+                                        ...prev,
+                                        [rowKey]: prev[rowKey] ?? resolved.teacherNote ?? '',
+                                      }));
+                                      setNoteOpenKey(rowKey);
+                                    }
+                                  }}
+                                  className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-600 transition dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                                >
+                                  <MessageSquare className="h-3.5 w-3.5 shrink-0" />
+                                  <span>{resolved.teacherNote ? 'ویرایش توضیح' : 'توضیح کوتاه'}</span>
+                                </button>
+                              </div>
+
+                              {/* Optional Short Note Editor */}
+                              {isNoteOpen && (
+                                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
+                                  <input
+                                    type="text"
+                                    value={draftNote}
+                                    onChange={(e) =>
+                                      setNoteDrafts((prev) => ({
+                                        ...prev,
+                                        [rowKey]: e.target.value,
+                                      }))
+                                    }
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        void handleTeacherAttendanceOverride({
+                                          sessionId: vc.id,
+                                          studentId: st.id,
+                                          studentName: st.fullName,
+                                          status: resolved.status,
+                                          teacherNote: draftNote,
+                                        }).then(() => setNoteOpenKey(null));
+                                      }
+                                    }}
+                                    placeholder="مثلاً: خروج بلافاصله پس از ورود یا حضور با گوشی دیگر..."
+                                    className="flex-1 min-h-[38px] rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() =>
+                                      void handleTeacherAttendanceOverride({
+                                        sessionId: vc.id,
+                                        studentId: st.id,
+                                        studentName: st.fullName,
+                                        status: resolved.status,
+                                        teacherNote: draftNote,
+                                      }).then(() => setNoteOpenKey(null))
+                                    }
+                                    className="min-h-[38px] inline-flex items-center justify-center gap-1 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-sky-600 dark:hover:bg-sky-500 px-3 py-1.5 text-[11px] font-bold text-white whitespace-nowrap disabled:opacity-50"
+                                  >
+                                    <Save className="h-3.5 w-3.5 shrink-0" />
+                                    <span>ذخیره توضیح</span>
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

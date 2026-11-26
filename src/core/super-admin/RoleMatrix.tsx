@@ -671,7 +671,7 @@ export const RoleMatrix: React.FC = () => {
               </button>
             </div>
           ) : (
-            <div className="max-h-[72vh] overflow-auto">
+            <div className="w-full max-w-full max-h-[72vh] overflow-x-auto overflow-y-auto">
               <table className="w-full border-separate border-spacing-0 text-right">
                 <thead>
                   <tr>
@@ -1096,7 +1096,7 @@ export const RoleMatrix: React.FC = () => {
               </div>
             </div>
 
-            <div className="max-h-[62vh] overflow-auto">
+            <div className="w-full max-w-full max-h-[62vh] overflow-x-auto overflow-y-auto">
               <table className="w-full border-collapse text-right text-xs">
                 <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
                   <tr>

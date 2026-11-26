@@ -351,7 +351,6 @@ export function buildDefaultPermissionsForRole(
       const interactiveStudent =
         manifest.id === 'homework' ||
         manifest.id === 'flipped-video' ||
-        manifest.id === 'online-classroom' ||
         manifest.id === 'online-exams' ||
         manifest.id === 'class-chat' ||
         manifest.id === 'anonymous-surveys' ||

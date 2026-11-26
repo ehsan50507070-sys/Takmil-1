@@ -1,5 +1,5 @@
 // Responsive RTL AppShell: Collapsible Desktop Sidebar, Mobile Bottom Tab Bar, Authenticated User Badge, Logout & Global Smart Search
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertOctagon,
   Building2,
@@ -11,7 +11,11 @@ import {
   GraduationCap,
   LogOut,
   Menu,
+  Moon,
+  MoreHorizontal,
+  Search,
   ShieldAlert,
+  Sun,
   UserCircle2,
   Wifi,
   WifiOff,
@@ -70,6 +74,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     trainingSandboxEnabled,
   } = useSchoolData();
   const {
+    appearance,
+    updateAppearance,
     activeAppTitle,
     activeSchoolDisplayName,
     schoolLogoUrl,
@@ -86,6 +92,29 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [mobileSettingsOpen, setMobileSettingsOpen] = useState(false);
+  const mobilePopoverRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!mobileSettingsOpen) return;
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (
+        mobilePopoverRef.current &&
+        !mobilePopoverRef.current.contains(event.target as Node)
+      ) {
+        setMobileSettingsOpen(false);
+      }
+    };
+    const handleEsc = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMobileSettingsOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [mobileSettingsOpen]);
 
   const effectiveBrandLogo =
     schoolLogoUrl || activeSchool?.logoDataUrl || globalSystemConfig?.systemLogoDataUrl || undefined;
@@ -171,7 +200,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     [pluginStatuses, activeRole, roleGovernanceConfigs]
   );
 
-  // Mobile bottom tab bar: Role-prioritized top 4 destinations so every touch target is >= 48px
+  // Mobile bottom tab bar: 3 role-prioritized primary destinations + 4th fixed «بیشتر» button (strict grid-cols-4)
   const mobileBottomTabs = useMemo(() => {
     const dashboard = coreNavItems.find((i) => i.manifest.id === 'dashboard');
     const list: typeof coreNavItems = [];
@@ -180,44 +209,54 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     if (activeRole === 'student') {
       const subjectsItem = coreNavItems.find((i) => i.manifest.id === 'subjects');
       if (subjectsItem) list.push(subjectsItem);
-      const preferredStudentIds = ['homework', 'flipped-video', 'online-exams', 'online-classroom'];
+      const preferredStudentIds = ['homework', 'virtual-classes', 'online-exams', 'flipped-video'];
       for (const pid of preferredStudentIds) {
-        if (list.length >= 4) break;
+        if (list.length >= 3) break;
         const found = addonNavItems.find((a) => a.manifest.id === pid);
         if (found) list.push(found);
       }
     } else if (activeRole === 'parent') {
       const subjectsItem = coreNavItems.find((i) => i.manifest.id === 'subjects');
       if (subjectsItem) list.push(subjectsItem);
-      const preferredParentIds = ['parent-staff-chat', 'gradebook', 'online-exams', 'student-attendance'];
+      const preferredParentIds = ['student-attendance', 'parent-staff-chat', 'gradebook', 'virtual-classes'];
       for (const pid of preferredParentIds) {
-        if (list.length >= 4) break;
+        if (list.length >= 3) break;
         const found = addonNavItems.find((a) => a.manifest.id === pid);
         if (found) list.push(found);
       }
     } else if (activeRole === 'teacher') {
       const subjectsItem = coreNavItems.find((i) => i.manifest.id === 'subjects');
       if (subjectsItem) list.push(subjectsItem);
-      const archiveItem = coreNavItems.find((i) => i.manifest.id === 'smart-archive');
-      if (archiveItem) list.push(archiveItem);
+      const preferredTeacherIds = ['student-attendance', 'virtual-classes', 'homework'];
+      for (const pid of preferredTeacherIds) {
+        if (list.length >= 3) break;
+        const found = addonNavItems.find((a) => a.manifest.id === pid);
+        if (found) list.push(found);
+      }
     } else {
       const directory = coreNavItems.find((i) => i.manifest.id === 'directory');
       if (directory) list.push(directory);
+      const preferredAdminIds = ['student-attendance', 'virtual-classes', 'office-automation'];
+      for (const pid of preferredAdminIds) {
+        if (list.length >= 3) break;
+        const found = addonNavItems.find((a) => a.manifest.id === pid);
+        if (found) list.push(found);
+      }
     }
 
     for (const addon of addonNavItems) {
-      if (list.length >= 4) break;
+      if (list.length >= 3) break;
       if (!list.some((x) => x.manifest.id === addon.manifest.id)) {
         list.push(addon);
       }
     }
-    if (list.length < 4) {
+    if (list.length < 3) {
       const addonsPage = coreNavItems.find((i) => i.manifest.id === 'addons');
       if (addonsPage && !list.some((x) => x.manifest.id === 'addons')) {
         list.push(addonsPage);
       }
     }
-    return list.slice(0, 4);
+    return list.slice(0, 3);
   }, [coreNavItems, addonNavItems, activeRole]);
 
   const isNavRouteActive = useCallback(
@@ -245,10 +284,30 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const handleNavClick = (route: string) => {
     navigate(route);
     setMobileMenuOpen(false);
+    setMobileSettingsOpen(false);
   };
 
+  const openMobileQuickSearch = () => {
+    setMobileSettingsOpen(false);
+    setMobileMenuOpen(false);
+    window.dispatchEvent(new CustomEvent('golestan:open-command-palette'));
+  };
+
+  const activeMobileTitle = useMemo(() => {
+    const matched = [...coreNavItems, ...addonNavItems].find((item) =>
+      isNavRouteActive(item.manifest.route)
+    );
+    if (matched) {
+      if (matched.manifest.id === 'dashboard') {
+        return activeSchoolDisplayName || 'داشبورد';
+      }
+      return getSectionTitle(matched.manifest.id, matched.manifest.shortNameFa);
+    }
+    return activeSchoolDisplayName || activeAppTitle;
+  }, [coreNavItems, addonNavItems, isNavRouteActive, activeSchoolDisplayName, activeAppTitle, getSectionTitle]);
+
   return (
-    <div className="app-shell-root min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+    <div className="app-shell-root min-h-screen w-full max-w-full overflow-x-hidden flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       {/* Desktop Collapsible RTL Sidebar */}
       <aside
         aria-label="ناوبری اصلی سامانه"
@@ -467,7 +526,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex-1 min-w-0 flex flex-col">
+      <div className="flex-1 min-w-0 w-full max-w-full overflow-x-hidden flex flex-col">
         {/* Unified Sticky Top Stack: Training Sandbox Bar + Panic Mode + Impersonation + Anti-Wipe + Workspace Header */}
         <div className="no-print sticky top-0 z-40">
           {/* Persistent Isolated Training Sandbox Top Bar */}
@@ -560,9 +619,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           )}
 
           {/* Top Workspace Header */}
-          <header className="h-14 md:h-16 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-2.5 sm:px-5 flex items-center justify-between gap-2 sm:gap-3">
-          {/* Right side (RTL start): Mobile drawer trigger + brand icon + School Workspace Switcher */}
-          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 md:flex-initial">
+          <header className="h-14 md:h-16 w-full max-w-full bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-3 md:px-5 flex items-center justify-between gap-2 md:gap-3">
+          {/* Right side (RTL start): Mobile hamburger + compact title | Desktop school switcher */}
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
@@ -572,27 +631,25 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               <Menu className="w-5 h-5" />
             </button>
 
+            {/* Mobile (< md): Short school name or active page title only */}
             <button
               type="button"
               onClick={() => handleNavClick('/dashboard')}
-              aria-label={activeAppTitle}
-              className="md:hidden shrink-0"
+              title={activeMobileTitle}
+              className="md:hidden text-right text-sm font-extrabold text-slate-900 dark:text-slate-100 truncate max-w-[140px]"
             >
-              <SystemBrandLogo
-                logoDataUrl={effectiveBrandLogo}
-                size="sm"
-                alt={activeAppTitle}
-              />
+              {activeMobileTitle}
             </button>
 
-            <div className="flex items-center gap-1.5 min-w-0 flex-1 sm:flex-initial">
-              <Building2 className="w-4 h-4 text-slate-400 shrink-0 hidden sm:block" />
+            {/* Desktop (md+): Full school workspace switcher */}
+            <div className="hidden md:flex items-center gap-1.5 min-w-0">
+              <Building2 className="w-4 h-4 text-slate-400 shrink-0" />
               {roleDef.canSwitchSchool && !isTrainingSandbox ? (
                 <select
                   aria-label="انتخاب مدرسه فعال"
                   value={activeSchoolId}
                   onChange={(e) => setActiveSchoolId(e.target.value)}
-                  className="min-h-[38px] w-full max-w-[130px] sm:max-w-[230px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] sm:text-sm font-bold text-slate-900 dark:text-slate-100 px-2 sm:px-2.5 focus:outline-none focus:ring-2 focus:ring-[var(--brand-ring)] truncate"
+                  className="min-h-[40px] max-w-[230px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-bold text-slate-900 dark:text-slate-100 px-2.5 focus:outline-none focus:ring-2 focus:ring-[var(--brand-ring)] truncate"
                 >
                   {activeRole === 'super_admin' && educationalComplexes.length > 1
                     ? educationalComplexes.map((complex) => {
@@ -623,7 +680,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               ) : (
                 <div
                   title={activeSchoolDisplayName}
-                  className="min-h-[40px] max-w-[140px] sm:max-w-[220px] rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70 px-2.5 sm:px-3 flex items-center text-[11px] sm:text-sm font-bold text-slate-800 dark:text-slate-100 truncate"
+                  className="min-h-[40px] max-w-[220px] rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70 px-3 flex items-center text-sm font-bold text-slate-800 dark:text-slate-100 truncate"
                 >
                   {activeSchoolDisplayName}
                 </div>
@@ -631,12 +688,12 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             </div>
           </div>
 
-          {/* Center: Unified Global Role-Scoped Command Palette (Ctrl + K) */}
+          {/* Center: Unified Global Role-Scoped Command Palette (Ctrl + K; button hidden on mobile, modal global) */}
           <CommandPalette />
 
-          {/* Left side (RTL end): User Badge, Online/Offline, Logout, and Top-Left Quick Appearance Popover */}
+          {/* Left side (RTL end): Mobile Bell + Compact User/Settings Popover | Desktop Full Controls */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {/* Authenticated User Identity Badge */}
+            {/* Desktop User Identity Badge */}
             <div className="hidden lg:flex items-center gap-2 px-3 min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 max-w-[240px]">
               <UserCircle2 className="w-4 h-4 brand-text shrink-0" />
               <div className="min-w-0 leading-tight">
@@ -649,8 +706,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               </div>
             </div>
 
-            {/* Compact role badge on tablet only (hidden on ultra-narrow 360px phones to prevent crowding) */}
-            <div className="hidden sm:inline-flex lg:hidden items-center gap-1 px-2 min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-[11px] font-bold text-slate-700 dark:text-slate-200 max-w-[96px] truncate">
+            {/* Compact role badge on medium tablet only */}
+            <div className="hidden md:inline-flex lg:hidden items-center gap-1 px-2 min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-[11px] font-bold text-slate-700 dark:text-slate-200 max-w-[96px] truncate">
               <span className="truncate">{activeRoleMeta.shortLabelFa}</span>
             </div>
 
@@ -685,25 +742,171 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               )}
             </div>
 
+            {/* Desktop Logout */}
             <button
               type="button"
               onClick={handleLogout}
               aria-label="خروج از حساب کاربری"
               title="خروج از حساب کاربری"
-              className="min-h-[38px] min-w-[38px] sm:px-3 inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/80 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-950/70 text-rose-700 dark:text-rose-300 text-xs font-semibold transition-colors whitespace-nowrap"
+              className="hidden md:inline-flex min-h-[38px] px-3 items-center justify-center gap-1.5 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/80 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-950/70 text-rose-700 dark:text-rose-300 text-xs font-semibold transition-colors whitespace-nowrap"
             >
               <LogOut className="w-4 h-4 shrink-0" />
-              <span className="hidden sm:inline">خروج</span>
+              <span>خروج</span>
             </button>
 
-            {/* Internal Notification Center Bell with Functional Pulsing Red Dot */}
+            {/* Internal Notification Center Bell (visible on both mobile & desktop) */}
             <NotificationCenter />
 
-            {/* Academic Year Switcher next to Quick Appearance Popover */}
-            <AcademicYearSwitcher />
+            {/* Desktop Academic Year & Quick Appearance Popover */}
+            <div className="hidden md:flex items-center gap-1.5">
+              <AcademicYearSwitcher />
+              <QuickAppearancePopover />
+            </div>
 
-            {/* Far Top-Left Corner: Quick Appearance Popover (Font, Color, Background Tint & Theme Mode) */}
-            <QuickAppearancePopover />
+            {/* Mobile (< md) Compact User & Settings Popover Trigger */}
+            <div ref={mobilePopoverRef} className="relative md:hidden">
+              <button
+                type="button"
+                aria-label="تنظیمات کاربری و ظاهری"
+                aria-expanded={mobileSettingsOpen}
+                data-testid="mobile-user-settings-btn"
+                onClick={() => setMobileSettingsOpen((prev) => !prev)}
+                className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
+              >
+                <UserCircle2 className="w-5 h-5 brand-text" />
+              </button>
+
+              {mobileSettingsOpen && (
+                <div
+                  dir="rtl"
+                  data-testid="mobile-user-settings-popover"
+                  className="absolute left-0 top-12 z-50 w-72 max-w-[calc(100vw-24px)] rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-3.5 space-y-3"
+                >
+                  {/* User Info */}
+                  <div className="flex items-center gap-2.5 pb-2.5 border-b border-slate-100 dark:border-slate-800">
+                    <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center shrink-0">
+                      <UserCircle2 className="w-5 h-5 brand-text" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
+                        {session?.displayName}
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                        {activeRoleMeta.labelFa}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* School Switcher (for eligible roles) */}
+                  {roleDef.canSwitchSchool && !isTrainingSandbox && (
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                        <Building2 className="w-3.5 h-3.5" />
+                        <span>مدرسه فعال</span>
+                      </label>
+                      <select
+                        aria-label="انتخاب مدرسه فعال در منوی کاربری موبایل"
+                        value={activeSchoolId}
+                        onChange={(e) => {
+                          setActiveSchoolId(e.target.value);
+                          setMobileSettingsOpen(false);
+                        }}
+                        className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs font-bold text-slate-900 dark:text-slate-100"
+                      >
+                        {schools.map((school) => (
+                          <option key={school.id} value={school.id}>
+                            {school.id === activeSchoolId
+                              ? activeSchoolDisplayName
+                              : schoolDisplayNameById.get(school.id) || school.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {/* Academic Year Selector */}
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                      <CalendarRange className="w-3.5 h-3.5" />
+                      <span>سال تحصیلی</span>
+                    </label>
+                    <select
+                      aria-label="انتخاب سال تحصیلی در منوی کاربری موبایل"
+                      value={academicYearId}
+                      onChange={(e) => {
+                        switchAcademicYear(e.target.value);
+                        setMobileSettingsOpen(false);
+                      }}
+                      className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs font-bold text-slate-900 dark:text-slate-100"
+                    >
+                      {academicYears.map((yr) => (
+                        <option key={yr.id} value={yr.id}>
+                          سال تحصیلی {toPersianDigits(yr.code || yr.label)}
+                          {yr.status === 'archived'
+                            ? ' (آرشیو)'
+                            : yr.status === 'active'
+                              ? ' (فعال)'
+                              : ' (آینده)'}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Theme Switcher */}
+                  <div className="space-y-1">
+                    <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                      حالت نمایش
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => updateAppearance({ themeMode: 'light' })}
+                        className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl border text-xs font-bold transition-colors ${
+                          appearance.themeMode === 'light'
+                            ? 'brand-btn border-transparent'
+                            : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                        }`}
+                      >
+                        <Sun className="w-3.5 h-3.5" />
+                        <span>روشن</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateAppearance({ themeMode: 'dark' })}
+                        className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl border text-xs font-bold transition-colors ${
+                          appearance.themeMode === 'dark'
+                            ? 'brand-btn border-transparent'
+                            : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                        }`}
+                      >
+                        <Moon className="w-3.5 h-3.5" />
+                        <span>شب</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Quick Search */}
+                  <button
+                    type="button"
+                    onClick={openMobileQuickSearch}
+                    className="w-full min-h-[40px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-bold text-slate-800 dark:text-slate-100"
+                  >
+                    <Search className="w-4 h-4 text-slate-500" />
+                    <span>جستجوی سریع در سامانه</span>
+                  </button>
+
+                  {/* Logout */}
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    className="w-full min-h-[40px] inline-flex items-center justify-center gap-2 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 text-xs font-bold text-rose-700 dark:text-rose-300"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    <span>خروج از حساب کاربری</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </header>
         </div>
@@ -712,12 +915,14 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         <ArchivedYearBanner hasImpersonationBanner={Boolean(impersonation)} />
 
         {/* Main Scrollable Viewport */}
-        <main className="flex-1 w-full max-w-[1280px] mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-6 pb-24 md:pb-10">
-          {children}
-          <footer className="no-print mt-10 pt-4 border-t border-slate-200/70 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 dark:text-slate-500">
-            <span>{activeAppTitle}</span>
-            <span>{activeSchoolDisplayName}</span>
-          </footer>
+        <main className="min-w-0 flex-1 w-full max-w-full overflow-x-hidden px-3 sm:px-6 lg:px-8 py-4 sm:py-6 pb-24 md:pb-10">
+          <div className="w-full max-w-[1280px] mx-auto min-w-0">
+            {children}
+            <footer className="no-print mt-10 pt-4 border-t border-slate-200/70 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 dark:text-slate-500">
+              <span>{activeAppTitle}</span>
+              <span>{activeSchoolDisplayName}</span>
+            </footer>
+          </div>
         </main>
       </div>
 
@@ -764,11 +969,11 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               </button>
             </div>
 
-            {/* Authenticated User Card + Mobile Academic Year Switcher inside Mobile Drawer */}
+            {/* Authenticated User Card + School Switcher + Academic Year + Theme inside Mobile Drawer */}
             <div className="px-3 pt-3 space-y-2.5">
               <div className="rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/70 p-3 flex items-center gap-2.5">
                 <UserCircle2 className="w-8 h-8 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
                     {session?.displayName}
                   </div>
@@ -776,7 +981,35 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     {activeRoleMeta.labelFa}
                   </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={openMobileQuickSearch}
+                  aria-label="جستجوی سریع"
+                  className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300"
+                >
+                  <Search className="w-4 h-4" />
+                </button>
               </div>
+
+              {roleDef.canSwitchSchool && !isTrainingSandbox && (
+                <div className="flex items-center gap-2">
+                  <Building2 className="w-4 h-4 text-slate-400 shrink-0" />
+                  <select
+                    aria-label="انتخاب مدرسه در منوی موبایل"
+                    value={activeSchoolId}
+                    onChange={(e) => setActiveSchoolId(e.target.value)}
+                    className="flex-1 min-w-0 min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs font-bold text-slate-900 dark:text-slate-100"
+                  >
+                    {schools.map((school) => (
+                      <option key={school.id} value={school.id}>
+                        {school.id === activeSchoolId
+                          ? activeSchoolDisplayName
+                          : schoolDisplayNameById.get(school.id) || school.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               <div className="flex items-center gap-2">
                 <CalendarRange className="w-4 h-4 text-slate-400 shrink-0" />
@@ -784,7 +1017,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                   aria-label="انتخاب سال تحصیلی در موبایل"
                   value={academicYearId}
                   onChange={(e) => switchAcademicYear(e.target.value)}
-                  className="flex-1 min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs font-bold text-slate-900 dark:text-slate-100"
+                  className="flex-1 min-w-0 min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs font-bold text-slate-900 dark:text-slate-100"
                 >
                   {academicYears.map((yr) => (
                     <option key={yr.id} value={yr.id}>
@@ -797,6 +1030,33 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     </option>
                   ))}
                 </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => updateAppearance({ themeMode: 'light' })}
+                  className={`min-h-[36px] inline-flex items-center justify-center gap-1.5 rounded-xl border text-xs font-bold ${
+                    appearance.themeMode === 'light'
+                      ? 'brand-btn border-transparent'
+                      : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  <Sun className="w-3.5 h-3.5" />
+                  <span>تم روشن</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateAppearance({ themeMode: 'dark' })}
+                  className={`min-h-[36px] inline-flex items-center justify-center gap-1.5 rounded-xl border text-xs font-bold ${
+                    appearance.themeMode === 'dark'
+                      ? 'brand-btn border-transparent'
+                      : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  <Moon className="w-3.5 h-3.5" />
+                  <span>تم شب</span>
+                </button>
               </div>
             </div>
 
@@ -894,33 +1154,39 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </div>
       )}
 
-      {/* Mobile Bottom Tab Bar (< md) */}
+      {/* Mobile Bottom Tab Bar (< md) — Strict 4-Column Grid (3 Priority Destinations + «بیشتر») */}
       <nav
         aria-label="ناوبری پایین موبایل"
-        className="no-print md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe"
+        data-testid="mobile-bottom-nav"
+        className="no-print md:hidden fixed bottom-0 left-0 right-0 z-40 w-full max-w-full bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe"
       >
-        <div
-          className="grid h-16 items-center"
-          style={{ gridTemplateColumns: `repeat(${Math.max(1, mobileBottomTabs.length)}, minmax(0, 1fr))` }}
-        >
+        <div className="grid grid-cols-4 w-full h-16 items-center">
           {mobileBottomTabs.map((item) => {
             const isActive = isNavRouteActive(item.manifest.route);
             const badgeCount = getItemBadgeCount(item.manifest.id);
             const roleDefaultLabel =
-              activeRole === 'parent' && item.manifest.id === 'student-attendance'
-                ? 'فرزند من'
-                : activeRole === 'teacher' && item.manifest.id === 'staff-attendance'
-                  ? 'برنامه من'
-                  : item.manifest.id === 'subjects' && activeRole === 'teacher'
-                    ? 'کلاس‌ها'
-                    : item.manifest.shortNameFa;
+              item.manifest.id === 'dashboard'
+                ? 'داشبورد'
+                : item.manifest.id === 'directory'
+                  ? 'دانش‌آموزان'
+                  : item.manifest.id === 'subjects'
+                    ? 'دروس'
+                    : item.manifest.id === 'student-attendance'
+                      ? 'حضور'
+                      : item.manifest.id === 'parent-staff-chat'
+                        ? 'پیام‌ها'
+                        : item.manifest.id === 'homework'
+                          ? 'تکالیف'
+                          : item.manifest.id === 'virtual-classes'
+                            ? 'کلاس مجازی'
+                            : item.manifest.shortNameFa;
             const displayLabel = getSectionTitle(item.manifest.id, roleDefaultLabel);
             return (
               <button
                 key={item.manifest.id}
                 type="button"
                 onClick={() => handleNavClick(item.manifest.route)}
-                className={`relative min-h-[48px] flex flex-col items-center justify-center gap-1 px-1 transition-colors ${
+                className={`relative min-w-0 min-h-[48px] flex flex-col items-center justify-center gap-1 px-1 transition-colors ${
                   isActive
                     ? 'brand-text font-bold'
                     : 'text-slate-500 dark:text-slate-400'
@@ -940,6 +1206,21 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               </button>
             );
           })}
+
+          {/* 4th Fixed Button: «بیشتر» opens full mobile slide-over drawer */}
+          <button
+            type="button"
+            data-testid="mobile-bottom-nav-more"
+            onClick={() => setMobileMenuOpen(true)}
+            className={`relative min-w-0 min-h-[48px] flex flex-col items-center justify-center gap-1 px-1 transition-colors ${
+              mobileMenuOpen
+                ? 'brand-text font-bold'
+                : 'text-slate-500 dark:text-slate-400'
+            }`}
+          >
+            <MoreHorizontal className="w-5 h-5" />
+            <span className="text-[11px] leading-none truncate max-w-full">بیشتر</span>
+          </button>
         </div>
       </nav>
     </div>

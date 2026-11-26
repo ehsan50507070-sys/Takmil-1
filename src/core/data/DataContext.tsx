@@ -118,6 +118,8 @@ import type {
   CounselingClinicalNote,
   VirtualClassSession,
   VirtualClassAttendance,
+  VirtualClassAttendanceStatus,
+  VirtualClassPlatform,
   PublicPortalConfig,
   PublicPortalNews,
   PublicPortalHonor,
@@ -955,6 +957,12 @@ interface DataContextValue {
   upsertVirtualClassSession: (sess: VirtualClassSession) => Promise<MutationResult>;
   softDeleteVirtualClassSession: (id: string) => Promise<MutationResult>;
   recordVirtualClassJoinAttendance: (sessionId: string) => Promise<MutationResult>;
+  upsertVirtualClassAttendanceOverride: (input: {
+    sessionId: string;
+    studentId: string;
+    status: VirtualClassAttendanceStatus;
+    teacherNote?: string;
+  }) => Promise<MutationResult>;
 
   // Phase 9-D: Public SEO Portal CMS & Internal Office Automation
   publicPortalConfigs: PublicPortalConfig[];
@@ -9406,25 +9414,115 @@ export const DataProvider: React.FC<{
     resolvedSchoolId,
   ]);
 
-  const virtualClassSessions = useMemo(
-    () =>
-      (dataset.virtual_class_sessions ?? [])
-        .filter((s) => s.schoolId === resolvedSchoolId)
-        .sort((a, b) => {
-          const dCmp = b.jalaliDate.localeCompare(a.jalaliDate);
-          if (dCmp !== 0) return dCmp;
-          return b.startTimeHm.localeCompare(a.startTimeHm);
-        }),
-    [dataset.virtual_class_sessions, resolvedSchoolId]
-  );
+  const virtualClassSessions = useMemo(() => {
+    const nativeSessions = (dataset.virtual_class_sessions ?? []).filter(
+      (s) => s.schoolId === resolvedSchoolId
+    );
+    const nativeIds = new Set(nativeSessions.map((s) => s.id));
+    const mapLegacyPlatform = (p: string): VirtualClassPlatform => {
+      if (
+        p === 'skyroom' ||
+        p === 'adobe_connect' ||
+        p === 'bigbluebutton' ||
+        p === 'shad' ||
+        p === 'google_meet'
+      ) {
+        return p;
+      }
+      return 'custom';
+    };
+    const parseMinutes = (hm: string): number => {
+      const [hStr, mStr] = (hm || '').split(':');
+      const h = Number(hStr);
+      const m = Number(mStr);
+      return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : 0;
+    };
+    const bridgedLegacy: VirtualClassSession[] = (dataset.online_class_sessions ?? [])
+      .filter((os) => os.schoolId === resolvedSchoolId && !nativeIds.has(os.id))
+      .map((os) => {
+        const diff = parseMinutes(os.endTime) - parseMinutes(os.startTime);
+        const durationMinutes = diff >= 15 && diff <= 240 ? diff : 45;
+        return {
+          id: os.id,
+          complexId: activeSchool.complexId || 'complex-1',
+          schoolId: os.schoolId,
+          academicYearId: activeSchool.academicYear || '1405-1406',
+          title: os.title,
+          classId: os.classId,
+          subject: os.subject,
+          teacherId: os.teacherId,
+          teacherName: os.teacherName,
+          platform: mapLegacyPlatform(os.platform),
+          joinUrl: os.joinUrl,
+          jalaliDate: os.jalaliDate,
+          startTimeHm: os.startTime || '10:00',
+          durationMinutes,
+          description: os.description || os.postSessionNote,
+          recordingUrl: os.recordingUrl,
+          recordingTitle: os.recordingUrl ? `فیلم ضبط‌شده: ${os.title}` : undefined,
+          createdAtIso: os.createdAt,
+          updatedAtIso: os.updatedAt,
+        };
+      });
 
-  const virtualClassAttendance = useMemo(
-    () =>
-      (dataset.virtual_class_attendance ?? []).filter(
-        (a) => a.schoolId === resolvedSchoolId
-      ),
-    [dataset.virtual_class_attendance, resolvedSchoolId]
-  );
+    return [...nativeSessions, ...bridgedLegacy].sort((a, b) => {
+      const dCmp = b.jalaliDate.localeCompare(a.jalaliDate);
+      if (dCmp !== 0) return dCmp;
+      return b.startTimeHm.localeCompare(a.startTimeHm);
+    });
+  }, [
+    dataset.virtual_class_sessions,
+    dataset.online_class_sessions,
+    resolvedSchoolId,
+    activeSchool.complexId,
+    activeSchool.academicYear,
+  ]);
+
+  const virtualClassAttendance = useMemo(() => {
+    const nativeAtt = (dataset.virtual_class_attendance ?? []).filter(
+      (a) => a.schoolId === resolvedSchoolId
+    );
+    const nativeKeys = new Set(nativeAtt.map((a) => `${a.sessionId}:${a.studentId}`));
+    const studentNameById = new Map(
+      dataset.students
+        .filter((s) => s.schoolId === resolvedSchoolId)
+        .map((s) => [s.id, s.fullName])
+    );
+
+    const bridgedLegacyAtt: VirtualClassAttendance[] = (dataset.online_class_attendance ?? [])
+      .filter(
+        (a) =>
+          a.schoolId === resolvedSchoolId &&
+          !nativeKeys.has(`${a.sessionId}:${a.studentId}`)
+      )
+      .map((a) => ({
+        id: `vcatt-${a.sessionId}-${a.studentId}`,
+        complexId: activeSchool.complexId || 'complex-1',
+        schoolId: a.schoolId,
+        academicYearId: activeSchool.academicYear || '1405-1406',
+        sessionId: a.sessionId,
+        classId: a.classId,
+        studentId: a.studentId,
+        studentName: studentNameById.get(a.studentId) ?? 'دانش‌آموز',
+        joinedAtIso: a.updatedAt || '',
+        joinedAtJalali: a.joinedAtJalali ?? '',
+        joinedAtTimeHm: a.joinedAtTime ?? '',
+        status: a.status,
+        source: a.joinedViaLink ? 'auto_join' : 'teacher_override',
+        teacherNote: a.note,
+        createdAtIso: a.updatedAt,
+        updatedAtIso: a.updatedAt,
+      }));
+
+    return [...nativeAtt, ...bridgedLegacyAtt];
+  }, [
+    dataset.virtual_class_attendance,
+    dataset.online_class_attendance,
+    dataset.students,
+    resolvedSchoolId,
+    activeSchool.complexId,
+    activeSchool.academicYear,
+  ]);
 
   const upsertDisciplineRecord = useCallback(
     async (raw: DisciplineRecord): Promise<MutationResult> => {
@@ -9902,11 +10000,19 @@ export const DataProvider: React.FC<{
       const targetSession = virtualClassSessions.find((s) => s.id === sessionId);
       if (!targetSession) return { ok: false, errorFa: 'جلسه کلاس مجازی یافت نشد.' };
 
+      const existing = virtualClassAttendance.find(
+        (a) => a.sessionId === sessionId && a.studentId === linkedStudent.id
+      );
+      // Never allow student click-to-join to overwrite a teacher's manual override status
+      if (existing?.source === 'teacher_override') {
+        return { ok: true };
+      }
+
       const now = new Date();
       const nowIso = now.toISOString();
       const timeHm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
       const record: VirtualClassAttendance = {
-        id: `vcatt-${sessionId}-${linkedStudent.id}`,
+        id: existing?.id || `vcatt-${sessionId}-${linkedStudent.id}`,
         complexId: activeSchool.complexId || 'complex-1',
         schoolId: resolvedSchoolId,
         academicYearId: activeSchool.academicYear || '1405-1406',
@@ -9914,12 +10020,22 @@ export const DataProvider: React.FC<{
         classId: targetSession.classId,
         studentId: linkedStudent.id,
         studentName: linkedStudent.fullName,
-        joinedAtIso: nowIso,
-        joinedAtJalali: getTodayJalali(),
-        joinedAtTimeHm: timeHm,
-        createdAtIso: nowIso,
+        joinedAtIso: existing?.joinedAtIso || nowIso,
+        joinedAtJalali: existing?.joinedAtJalali || getTodayJalali(),
+        joinedAtTimeHm: existing?.joinedAtTimeHm || timeHm,
+        status: 'present',
+        source: 'auto_join',
+        createdAtIso: existing?.createdAtIso || nowIso,
         updatedAtIso: nowIso,
       };
+      const decision = authorizeMutation(authGuardContext, 'virtual_class_attendance', 'write', {
+        schoolId: resolvedSchoolId,
+        classId: targetSession.classId,
+        record,
+      });
+      if (!decision.allowed) {
+        return { ok: false, errorFa: decision.reasonFa };
+      }
       try {
         await sharedRepository.putItem('virtual_class_attendance', record);
         setDataset(buildActiveViewDataset(sharedRepository.getSyncSnapshot()));
@@ -9928,7 +10044,101 @@ export const DataProvider: React.FC<{
         return { ok: false, errorFa: err instanceof Error ? err.message : 'خطا در ثبت حضور کلاس مجازی.' };
       }
     },
-    [session, linkedStudent, virtualClassSessions, activeSchool.complexId, activeSchool.academicYear, resolvedSchoolId]
+    [
+      session,
+      linkedStudent,
+      virtualClassSessions,
+      virtualClassAttendance,
+      activeSchool.complexId,
+      activeSchool.academicYear,
+      resolvedSchoolId,
+      authGuardContext,
+    ]
+  );
+
+  const upsertVirtualClassAttendanceOverride = useCallback(
+    async (input: {
+      sessionId: string;
+      studentId: string;
+      status: VirtualClassAttendanceStatus;
+      teacherNote?: string;
+    }): Promise<MutationResult> => {
+      if (!session) {
+        return { ok: false, errorFa: 'نشست کاربری معتبر نیست.' };
+      }
+      const targetSession = virtualClassSessions.find((s) => s.id === input.sessionId);
+      if (!targetSession) {
+        return { ok: false, errorFa: 'جلسه کلاس مجازی یافت نشد.' };
+      }
+      const targetStudent = students.find(
+        (s) => s.id === input.studentId && s.schoolId === resolvedSchoolId
+      );
+      if (!targetStudent) {
+        return { ok: false, errorFa: 'دانش‌آموز انتخاب‌شده در این مدرسه یافت نشد.' };
+      }
+
+      const existing = virtualClassAttendance.find(
+        (a) => a.sessionId === input.sessionId && a.studentId === input.studentId
+      );
+      const nowIso = new Date().toISOString();
+      const cleanedNote =
+        input.teacherNote !== undefined
+          ? sanitizeText(input.teacherNote, 240)
+          : existing?.teacherNote ?? '';
+
+      const record: VirtualClassAttendance = {
+        id: existing?.id || `vcatt-${input.sessionId}-${input.studentId}`,
+        complexId: activeSchool.complexId || 'complex-1',
+        schoolId: resolvedSchoolId,
+        academicYearId: activeSchool.academicYear || '1405-1406',
+        sessionId: input.sessionId,
+        classId: targetSession.classId,
+        studentId: targetStudent.id,
+        studentName: targetStudent.fullName,
+        // Preserve original auto-join timestamp if the student had clicked Join
+        joinedAtIso: existing?.joinedAtIso ?? '',
+        joinedAtJalali: existing?.joinedAtJalali ?? '',
+        joinedAtTimeHm: existing?.joinedAtTimeHm ?? '',
+        status: input.status,
+        source: 'teacher_override',
+        teacherNote: cleanedNote || undefined,
+        overrideByUserId: session.userId,
+        overrideByName: session.displayName,
+        overrideAtIso: nowIso,
+        createdAtIso: existing?.createdAtIso || nowIso,
+        updatedAtIso: nowIso,
+      };
+
+      const decision = authorizeMutation(authGuardContext, 'virtual_class_attendance', 'write', {
+        schoolId: resolvedSchoolId,
+        classId: targetSession.classId,
+        record,
+      });
+      if (!decision.allowed) {
+        return { ok: false, errorFa: decision.reasonFa };
+      }
+
+      try {
+        await sharedRepository.putItem('virtual_class_attendance', record);
+        setDataset(buildActiveViewDataset(sharedRepository.getSyncSnapshot()));
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          errorFa: err instanceof Error ? err.message : 'خطا در ثبت ویرایش حضور و غیاب کلاس مجازی.',
+        };
+      }
+    },
+    [
+      session,
+      virtualClassSessions,
+      students,
+      resolvedSchoolId,
+      virtualClassAttendance,
+      activeSchool.complexId,
+      activeSchool.academicYear,
+      authGuardContext,
+    ]
   );
 
   // ============================================================================
@@ -10960,6 +11170,7 @@ export const DataProvider: React.FC<{
     upsertVirtualClassSession,
     softDeleteVirtualClassSession,
     recordVirtualClassJoinAttendance,
+    upsertVirtualClassAttendanceOverride,
     // Phase 9-D exports
     publicPortalConfigs,
     publicPortalNews,

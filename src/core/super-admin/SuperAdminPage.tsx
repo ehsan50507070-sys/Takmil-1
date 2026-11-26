@@ -153,7 +153,7 @@ export const SuperAdminPage: React.FC = () => {
           <div
             role="tablist"
             aria-label="بخش‌های کنسول راهبر ارشد"
-            className="mt-4 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-3 dark:border-slate-800"
+            className="mt-4 w-full overflow-x-auto no-scrollbar flex flex-nowrap items-center gap-2 border-t border-slate-100 pt-3 pb-1 dark:border-slate-800"
           >
             {TABS.map((tab) => {
               const Icon = tab.icon;
@@ -166,13 +166,13 @@ export const SuperAdminPage: React.FC = () => {
                   aria-selected={active}
                   data-super-tab={tab.id}
                   onClick={() => handleSelectTab(tab.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
+                  className={`shrink-0 whitespace-nowrap min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
                     active
                       ? 'brand-btn'
                       : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5" />
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
                   <span>{tab.labelFa}</span>
                 </button>
               );
@@ -182,14 +182,14 @@ export const SuperAdminPage: React.FC = () => {
 
         {/* Prominent Top-Level Panic Mode & Training Sandbox Control Cards on Main Super Admin Panel */}
         {activeTab !== 'data_vault' && (
-          <div className="space-y-3">
+          <div className="space-y-3 w-full max-w-full min-w-0">
             <PanicModeControlCard variant="compact" />
             <TrainingSandboxControlCard variant="compact" />
           </div>
         )}
 
         {/* Active Tab View */}
-        <div>
+        <div className="w-full max-w-full min-w-0">
           {activeTab === 'permissions' && <RoleMatrix />}
           {activeTab === 'plugins' && <AddonsManagerPage embedded />}
           {activeTab === 'data_vault' && <DataVaultCenterTab embedded />}

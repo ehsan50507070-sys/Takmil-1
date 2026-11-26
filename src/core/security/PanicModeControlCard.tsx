@@ -115,8 +115,8 @@ export const PanicModeControlCard: React.FC<PanicModeControlCardProps> = ({
         } ${isCompact ? 'p-4' : 'p-5'} space-y-4 shadow-xs`}
       >
         {/* Top Row: Title + Prominent Toggle Switch + Status Pill */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-start sm:items-center gap-3 min-w-0">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex items-start gap-3 w-full min-w-0 flex-1">
             <div
               className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
                 panicModeState.enabled
@@ -130,7 +130,7 @@ export const PanicModeControlCard: React.FC<PanicModeControlCardProps> = ({
                 <Lock className="w-5 h-5" />
               )}
             </div>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
                   قفل اضطراری سامانه
@@ -155,7 +155,7 @@ export const PanicModeControlCard: React.FC<PanicModeControlCardProps> = ({
                   )}
                 </span>
               </div>
-              <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 leading-5">
+              <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-5">
                 در مواقع اضطراری، کل {toPersianDigits(allSchools.length)} مدرسه یا یک مدرسه خاص را
                 به‌صورت آنی به حالت فقط‌خواندنی ببرید تا هرگونه ثبت، ویرایش و حذف مسدود شود.
               </p>
@@ -163,7 +163,7 @@ export const PanicModeControlCard: React.FC<PanicModeControlCardProps> = ({
           </div>
 
           {/* Unmistakable Master Panic Switch */}
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="w-full sm:w-auto flex items-center gap-2.5 shrink-0">
             <button
               type="button"
               role="switch"
@@ -176,7 +176,7 @@ export const PanicModeControlCard: React.FC<PanicModeControlCardProps> = ({
               disabled={submitting}
               onClick={handleToggleSwitch}
               data-testid={`panic-mode-switch-${variant}`}
-              className={`min-h-[44px] inline-flex items-center gap-2.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition-colors disabled:opacity-50 ${
+              className={`w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2.5 rounded-xl px-4 py-2 text-xs font-extrabold transition-colors whitespace-nowrap disabled:opacity-50 ${
                 panicModeState.enabled
                   ? 'bg-rose-600 hover:bg-rose-700 text-white shadow-sm'
                   : 'border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-950/70 text-rose-700 dark:text-rose-200'

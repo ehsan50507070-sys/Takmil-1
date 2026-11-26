@@ -61,8 +61,8 @@ export const TrainingSandboxControlCard: React.FC<TrainingSandboxControlCardProp
           : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
       } ${isCompact ? 'p-4' : 'p-5'} space-y-3 shadow-xs`}
     >
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="flex items-start gap-3 w-full min-w-0 flex-1">
           <div
             className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
               trainingSandboxEnabled && !isTrainingSandbox
@@ -72,7 +72,7 @@ export const TrainingSandboxControlCard: React.FC<TrainingSandboxControlCardProp
           >
             <GraduationCap className="w-5 h-5" />
           </div>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">
                 حالت آموزش (محیط تمرینی ایزوله در صفحه ورود)
@@ -93,9 +93,9 @@ export const TrainingSandboxControlCard: React.FC<TrainingSandboxControlCardProp
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="w-full sm:w-auto flex items-center gap-2.5 shrink-0">
           {isTrainingSandbox ? (
-            <div className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 px-3 py-2 text-xs font-bold text-amber-900 dark:text-amber-200">
+            <div className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 px-3 py-2.5 text-xs font-bold text-amber-900 dark:text-amber-200">
               <Lock className="w-3.5 h-3.5 shrink-0" />
               <span>فقط از پنل واقعی راهبر ارشد قابل تغییر است</span>
             </div>
@@ -108,7 +108,7 @@ export const TrainingSandboxControlCard: React.FC<TrainingSandboxControlCardProp
               data-testid="training-sandbox-toggle-btn"
               disabled={!isRealSuperAdmin || submitting}
               onClick={() => void handleToggle()}
-              className={`min-h-[42px] inline-flex items-center gap-2.5 rounded-xl border px-3.5 py-2 text-xs font-extrabold transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 ${
+              className={`w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2.5 rounded-xl border px-4 py-2 text-xs font-extrabold transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 ${
                 trainingSandboxEnabled
                   ? 'border-amber-400 dark:border-amber-600 bg-amber-600 hover:bg-amber-700 text-white'
                   : 'border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100'

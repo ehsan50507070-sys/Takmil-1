@@ -111,7 +111,7 @@ export const CommandPalette: React.FC = () => {
     setActiveIndex(0);
   }, [query, open]);
 
-  // Global Ctrl+K / Cmd+K shortcut
+  // Global Ctrl+K / Cmd+K shortcut + mobile popover trigger event
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -122,8 +122,13 @@ export const CommandPalette: React.FC = () => {
         setOpen(false);
       }
     };
+    const onExternalOpen = () => setOpen(true);
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('golestan:open-command-palette', onExternalOpen);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('golestan:open-command-palette', onExternalOpen);
+    };
   }, [open]);
 
   useEffect(() => {
@@ -246,13 +251,13 @@ export const CommandPalette: React.FC = () => {
 
   return (
     <>
-      {/* Header Trigger Button */}
+      {/* Header Trigger Button (Desktop/Tablet md+ only; mobile triggers via header popover/drawer) */}
       <button
         type="button"
         data-testid="command-palette-trigger"
         onClick={() => setOpen(true)}
         aria-label="جستجوی سریع سامانه (Ctrl+K)"
-        className="min-h-[38px] sm:min-h-[40px] flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-800 px-2.5 sm:px-3 text-xs text-slate-500 dark:text-slate-400 transition-colors shrink-0 sm:w-52 lg:w-64 justify-between"
+        className="hidden md:flex min-h-[40px] items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-800 px-3 text-xs text-slate-500 dark:text-slate-400 transition-colors shrink-0 md:w-52 lg:w-64 justify-between"
       >
         <span className="inline-flex items-center gap-2 truncate">
           <Search className="w-4 h-4 shrink-0 text-slate-400" />

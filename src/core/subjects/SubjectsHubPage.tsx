@@ -720,7 +720,7 @@ export const SubjectsHubPage: React.FC = () => {
         <div
           role="tablist"
           aria-label="بخش‌های درس"
-          className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-slate-200 dark:border-slate-800"
+          className="w-full overflow-x-auto no-scrollbar flex flex-nowrap items-center gap-2 pb-1 border-b border-slate-200 dark:border-slate-800"
         >
           {TAB_DEFS.map((tab) => {
             const Icon = tab.icon;
@@ -732,7 +732,7 @@ export const SubjectsHubPage: React.FC = () => {
                 role="tab"
                 aria-selected={isSelected}
                 onClick={() => navigate(buildSubjectRoute(selectedSubject, tab.id))}
-                className={`min-h-[44px] px-3.5 py-2 rounded-t-xl inline-flex items-center gap-2 text-xs sm:text-sm font-bold whitespace-nowrap transition-colors border-b-2 ${
+                className={`shrink-0 min-h-[44px] px-3.5 py-2 rounded-t-xl inline-flex items-center gap-2 text-xs sm:text-sm font-bold whitespace-nowrap transition-colors border-b-2 ${
                   isSelected
                     ? 'border-[var(--brand-primary)] brand-text bg-white dark:bg-slate-900'
                     : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
@@ -1337,7 +1337,7 @@ export const SubjectsHubPage: React.FC = () => {
                 </div>
               ) : (
                 <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
-                  <div className="overflow-x-auto">
+                  <div className="w-full max-w-full overflow-x-auto">
                     <table className="w-full text-right text-xs sm:text-sm border-collapse">
                       <thead>
                         <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
