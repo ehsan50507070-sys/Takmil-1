@@ -7,7 +7,9 @@ import type { School, SchoolAnnouncement, Student } from '../../../types/domain'
 import { PortalQuickSearchBar } from '../../subjects/PortalQuickSearchBar';
 import type { SubjectSummaryCard } from '../../subjects/subjectHelpers';
 import type { StudentDashboardMetrics } from '../dashboardHelpers';
+import type { StudentTodayData } from '../todayViewHelpers';
 import { StudentActivityModules } from './StudentActivityModules';
+import { StudentTodayGrid } from './StudentTodayGrid';
 
 interface StudentDashboardViewProps {
   activeSchool: School;
@@ -21,6 +23,7 @@ interface StudentDashboardViewProps {
   flippedLessonsCount: number;
   onlineExamSubmissionsCount: number;
   studentMetrics: StudentDashboardMetrics;
+  studentTodayData: StudentTodayData;
   isPluginEnabled: (pluginId: string) => boolean;
   navigate: (route: string) => void;
 }
@@ -37,6 +40,7 @@ export const StudentDashboardView: React.FC<StudentDashboardViewProps> = ({
   flippedLessonsCount,
   onlineExamSubmissionsCount,
   studentMetrics,
+  studentTodayData,
   isPluginEnabled,
   navigate,
 }) => {
@@ -53,7 +57,7 @@ export const StudentDashboardView: React.FC<StudentDashboardViewProps> = ({
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
           <div className={`text-xs font-bold ${accentBadgeText}`}>
-            پیشخوان اختصاصی دانش‌آموز · {activeSchoolDisplayName}
+            روز من · {activeSchoolDisplayName}
           </div>
           <h1 className="mt-1 text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-slate-100">
             {linkedStudent ? `سلام ${linkedStudent.fullName}!` : 'پیشخوان دانش‌آموز'}
@@ -72,6 +76,9 @@ export const StudentDashboardView: React.FC<StudentDashboardViewProps> = ({
 
       {/* Instant Quick Search Bar (Student Panel) */}
       <PortalQuickSearchBar placeholder="جستجوی فوری درس، تکلیف، ویدیو، آزمون یا جزوه..." />
+
+      {/* Student Today 4-Card Grid (Timetable, Upcoming Homework, Exams, Latest Grades) */}
+      <StudentTodayGrid data={studentTodayData} navigate={navigate} />
 
       {/* Pinned School Announcements */}
       {visibleAnnouncements.length > 0 && (

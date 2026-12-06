@@ -16,6 +16,7 @@ import {
   computeParentDashboardMetrics,
   computeStudentDashboardMetrics,
 } from './dashboardHelpers';
+import { computeStudentTodayData, computeTeacherTodayData } from './todayViewHelpers';
 
 export function useDashboard() {
   const {
@@ -29,6 +30,7 @@ export function useDashboard() {
     classes,
     students,
     teachers,
+    teacherNameById,
     schedules,
     studentAttendance,
     staffAttendance,
@@ -45,6 +47,7 @@ export function useDashboard() {
     onlineExams,
     onlineExamSubmissions,
     mockExams,
+    healthProfiles,
     mediaResources,
     questionBank,
     schoolAnnouncements,
@@ -87,15 +90,7 @@ export function useDashboard() {
             staffAttendance,
             substitutions,
           }),
-    [
-      activeRole,
-      activeSchoolId,
-      defaultWorkdayJalali,
-      teachers,
-      schedules,
-      staffAttendance,
-      substitutions,
-    ]
+    [activeRole, activeSchoolId, defaultWorkdayJalali, teachers, schedules, staffAttendance, substitutions]
   );
 
   const pendingSubstitutions = useMemo(
@@ -144,10 +139,11 @@ export function useDashboard() {
     [pluginStatuses]
   );
 
-  const teachersById = useMemo(
-    () => new Map(teachers.map((t) => [t.id, t.fullName])),
-    [teachers]
-  );
+  const teachersById = useMemo(() => {
+    const map = new Map<string, string>(Object.entries(teacherNameById));
+    for (const t of teachers) map.set(t.id, t.fullName);
+    return map;
+  }, [teacherNameById, teachers]);
 
   const dashboardSubjectCards = useMemo(
     () =>
@@ -168,23 +164,7 @@ export function useDashboard() {
         schoolAnnouncements,
         smartContentArchive,
       }),
-    [
-      activeRole,
-      linkedStudent?.id,
-      classes,
-      schedules,
-      teachersById,
-      homeworkAssignments,
-      homeworkSubmissions,
-      flippedLessons,
-      onlineExams,
-      mockExams,
-      mediaResources,
-      questionBank,
-      gradebookEntries,
-      schoolAnnouncements,
-      smartContentArchive,
-    ]
+    [activeRole, linkedStudent?.id, classes, schedules, teachersById, homeworkAssignments, homeworkSubmissions, flippedLessons, onlineExams, mockExams, mediaResources, questionBank, gradebookEntries, schoolAnnouncements, smartContentArchive]
   );
 
   const visibleAnnouncements = useMemo(
@@ -207,16 +187,7 @@ export function useDashboard() {
         onlineExamSubmissions,
         virtualClassSessions,
       }),
-    [
-      classes,
-      linkedStudent,
-      homeworkAssignments,
-      homeworkSubmissions,
-      flippedTelemetry,
-      onlineExams,
-      onlineExamSubmissions,
-      virtualClassSessions,
-    ]
+    [classes, linkedStudent, homeworkAssignments, homeworkSubmissions, flippedTelemetry, onlineExams, onlineExamSubmissions, virtualClassSessions]
   );
 
   const parentMetrics = useMemo(
@@ -235,20 +206,40 @@ export function useDashboard() {
         flippedTelemetry,
         studentRewards,
       }),
-    [
-      classes,
-      linkedStudent,
-      defaultWorkdayJalali,
-      studentAttendance,
-      gradebookEntries,
-      onlineExamSubmissions,
-      virtualClassSessions,
-      virtualClassAttendance,
-      homeworkAssignments,
-      homeworkSubmissions,
-      flippedTelemetry,
-      studentRewards,
-    ]
+    [classes, linkedStudent, defaultWorkdayJalali, studentAttendance, gradebookEntries, onlineExamSubmissions, virtualClassSessions, virtualClassAttendance, homeworkAssignments, homeworkSubmissions, flippedTelemetry, studentRewards]
+  );
+
+  const teacherTodayData = useMemo(
+    () =>
+      computeTeacherTodayData({
+        defaultWorkdayJalali,
+        linkedTeacher,
+        classes,
+        students,
+        schedules,
+        studentAttendance,
+        homeworkAssignments,
+        homeworkSubmissions,
+        healthProfiles,
+      }),
+    [defaultWorkdayJalali, linkedTeacher, classes, students, schedules, studentAttendance, homeworkAssignments, homeworkSubmissions, healthProfiles]
+  );
+
+  const studentTodayData = useMemo(
+    () =>
+      computeStudentTodayData({
+        defaultWorkdayJalali,
+        linkedStudent,
+        schedules,
+        teachersById,
+        homeworkAssignments,
+        homeworkSubmissions,
+        onlineExams,
+        onlineExamSubmissions,
+        mockExams,
+        gradebookEntries,
+      }),
+    [defaultWorkdayJalali, linkedStudent, schedules, teachersById, homeworkAssignments, homeworkSubmissions, onlineExams, onlineExamSubmissions, mockExams, gradebookEntries]
   );
 
   return {
@@ -286,5 +277,7 @@ export function useDashboard() {
     visibleAnnouncements,
     studentMetrics,
     parentMetrics,
+    teacherTodayData,
+    studentTodayData,
   };
 }

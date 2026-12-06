@@ -8,6 +8,7 @@ import { AdminDashboardOverview } from './components/AdminDashboardOverview';
 import { ComplexComparisonCard } from './components/ComplexComparisonCard';
 import { ParentDashboardView } from './components/ParentDashboardView';
 import { StudentDashboardView } from './components/StudentDashboardView';
+import { TeacherDashboardView } from './components/TeacherDashboardView';
 import { useDashboard } from './useDashboard';
 
 export const DashboardPage: React.FC = () => {
@@ -46,9 +47,11 @@ export const DashboardPage: React.FC = () => {
     visibleAnnouncements,
     studentMetrics,
     parentMetrics,
+    teacherTodayData,
+    studentTodayData,
   } = useDashboard();
 
-  // 1. Dedicated Friendly Student Home Dashboard
+  // 1. Dedicated Role-Specific Student «روز من» Dashboard
   if (activeRole === 'student') {
     return (
       <StudentDashboardView
@@ -63,13 +66,31 @@ export const DashboardPage: React.FC = () => {
         flippedLessonsCount={flippedLessons.length}
         onlineExamSubmissionsCount={onlineExamSubmissions.length}
         studentMetrics={studentMetrics}
+        studentTodayData={studentTodayData}
         isPluginEnabled={isPluginEnabled}
         navigate={navigate}
       />
     );
   }
 
-  // 2. Dedicated Parent Performance Overview
+  // 2. Dedicated Focused Teacher «برنامه امروز من» Dashboard
+  if (activeRole === 'teacher') {
+    return (
+      <TeacherDashboardView
+        activeSchool={activeSchool}
+        activeSchoolDisplayName={activeSchoolDisplayName}
+        accentBadgeText={accentBadgeText}
+        linkedTeacher={linkedTeacher}
+        defaultWorkdayJalali={defaultWorkdayJalali}
+        classes={classes}
+        teacherTodayData={teacherTodayData}
+        isPluginEnabled={isPluginEnabled}
+        navigate={navigate}
+      />
+    );
+  }
+
+  // 3. Dedicated Parent Performance Overview
   if (activeRole === 'parent') {
     return (
       <ParentDashboardView
@@ -90,17 +111,13 @@ export const DashboardPage: React.FC = () => {
     );
   }
 
-  // 3. Admin / Principal / Deputy / Teacher Dashboard
-  const isTeacher = activeRole === 'teacher';
+  // 4. Admin / Principal / Deputy Management Dashboard
+  const isTeacher = false;
 
   return (
     <PrintShell
       school={activeSchool}
-      documentTitle={
-        isTeacher
-          ? `گزارش خلاصه کلاس‌های ${linkedTeacher?.fullName ?? 'معلم'}`
-          : 'گزارش خلاصه مدیریتی داشبورد مدرسه'
-      }
+      documentTitle="گزارش خلاصه مدیریتی داشبورد مدرسه"
       subtitle={`آخرین روز کاری: ${formatJalaliDisplay(defaultWorkdayJalali, true)} | سال تحصیلی ${toPersianDigits(activeSchool.academicYear)}`}
     >
       <div className="space-y-6">

@@ -42,6 +42,7 @@ import {
   scoreToDescriptiveLevel,
 } from './gradebookHelpers';
 import { MonthlyTrendSvgChart } from './MonthlyTrendSvgChart';
+import { QuickClassSessionModal } from './QuickClassSessionModal';
 import {
   ComprehensiveReportCardView,
   type QuickAppealRequest,
@@ -123,6 +124,7 @@ export const GradebookPage: React.FC = () => {
   const canApproveAppeals = roleDef.canApproveGradeAppeals;
 
   const [activeTab, setActiveTab] = useState<GradebookTab>(isParent ? 'report_card' : 'grading');
+  const [quickSessionOpen, setQuickSessionOpen] = useState(false);
   const [selectedClassId, setSelectedClassId] = useState<string>(classes[0]?.id ?? '');
   const [selectedSubject, setSelectedSubject] = useState<string>('ریاضی');
   const [selectedMonth, setSelectedMonth] = useState<JalaliAcademicMonth>('آذر');
@@ -578,6 +580,17 @@ export const GradebookPage: React.FC = () => {
                 </option>
               ))}
             </select>
+
+            {canManage && (
+              <button
+                type="button"
+                onClick={() => setQuickSessionOpen(true)}
+                className="min-h-[40px] px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 shadow-sm whitespace-nowrap"
+              >
+                <ClipboardCheck className="w-4 h-4 shrink-0" />
+                <span>دفتر کلاسی جامع</span>
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -1444,6 +1457,18 @@ export const GradebookPage: React.FC = () => {
             )}
           </div>
         </div>
+      )}
+
+      {canManage && (
+        <QuickClassSessionModal
+          open={quickSessionOpen}
+          onClose={() => setQuickSessionOpen(false)}
+          initialContext={{
+            classId: effectiveClassId,
+            subject: selectedSubject,
+            jalaliDate: defaultWorkdayJalali,
+          }}
+        />
       )}
     </div>
   );
