@@ -763,7 +763,9 @@ export function authorizeMutation(
       collection === 'public_portal_configs' ||
       collection === 'public_portal_news' ||
       collection === 'public_portal_honors' ||
-      collection === 'public_prereg_requests'
+      collection === 'public_prereg_requests' ||
+      collection === 'admission_applicants' ||
+      collection === 'admission_grade_capacities'
     ) {
       return {
         allowed: false,
@@ -1939,6 +1941,36 @@ export function authorizeMutation(
         return {
           allowed: false,
           reasonFa: 'بررسی و تغییر وضعیت درخواست‌های پیش‌ثبت‌نام صرفاً در اختیار راهبر ارشد و مدیر همان مدرسه است.',
+        };
+      }
+      return { allowed: true };
+    }
+
+    case 'admission_applicants': {
+      if (session.role === 'teacher') {
+        return {
+          allowed: false,
+          reasonFa: 'مدیریت پرونده‌های ثبت‌نام و پذیرش در اختیار کادر مدیریتی و مشاور مدرسه است.',
+        };
+      }
+      if (session.role === 'counselor' && action === 'delete') {
+        return {
+          allowed: false,
+          reasonFa: 'حذف پرونده متقاضی ثبت‌نام صرفاً در اختیار مدیر یا معاون مدرسه است.',
+        };
+      }
+      return { allowed: true };
+    }
+
+    case 'admission_grade_capacities': {
+      if (
+        session.role !== 'complex_admin' &&
+        session.role !== 'principal' &&
+        session.role !== 'deputy'
+      ) {
+        return {
+          allowed: false,
+          reasonFa: 'تنظیم و ویرایش ظرفیت پذیرش پایه‌ها صرفاً در اختیار مدیر کل، مدیر و معاون مدرسه است.',
         };
       }
       return { allowed: true };

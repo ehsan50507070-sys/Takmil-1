@@ -1,6 +1,10 @@
 // Non-Destructive Plugin Manifest: Electronic Forms & Digital Consent (Phase 4)
+import { lazy } from 'react';
 import type { PluginManifest } from '../../core/plugins/types';
-import { ElectronicFormsPage } from './ElectronicFormsPage';
+
+const ElectronicFormsPage = lazy(() =>
+  import('./ElectronicFormsPage').then((m) => ({ default: m.ElectronicFormsPage }))
+);
 
 export const electronicFormsManifest: PluginManifest = {
   id: 'electronic-forms',

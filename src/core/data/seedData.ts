@@ -103,145 +103,30 @@ import type {
 import { ensureStudentDualCredentials } from '../auth/authService';
 import { DEFAULT_COMPLEX_ID, generatePhase8ASeedData } from '../super-admin/superAdminHelpers';
 import { buildValidIranianNationalId } from '../validation/validators';
-import { generatePhase2SeedData, PHASE2_PLUGIN_IDS } from './phase2SeedData';
-import { generatePhase25SeedData, PHASE25_PLUGIN_IDS } from './phase25SeedData';
-import { generatePhase3SeedData, PHASE3_PLUGIN_IDS } from './phase3SeedData';
-import { generatePhase35SeedData, PHASE35_PLUGIN_IDS } from './phase35SeedData';
-import { generatePhase4SeedData, PHASE4_PLUGIN_IDS } from './phase4SeedData';
-import { generatePhase5SeedData, PHASE5_PLUGIN_IDS } from './phase5SeedData';
-import { generatePhase6SeedData, PHASE6_PLUGIN_IDS } from './phase6SeedData';
-import { generatePhase7SeedData, PHASE7_PLUGIN_IDS } from './phase7SeedData';
-import { generatePhase9ASeedData, PHASE9A_PLUGIN_IDS } from '../../plugins/mock-exams/phase9ASeedData';
-import {
-  generatePhase9BSeedData,
-  PHASE9B_PLUGIN_IDS,
-} from '../../plugins/sida-analytics/phase9BSeedData';
-import {
-  generatePhase9CSeedData,
-  PHASE9C_PLUGIN_IDS,
-} from '../../services/phase9c/phase9cSeedData';
-import {
-  generatePhase9DSeedData,
-  PHASE9D_PLUGIN_IDS,
-} from '../../services/phase9d/phase9dSeedData';
+import { generatePhase2SeedData } from './phase2SeedData';
+import { generatePhase25SeedData } from './phase25SeedData';
+import { generatePhase3SeedData } from './phase3SeedData';
+import { generatePhase35SeedData } from './phase35SeedData';
+import { generatePhase4SeedData } from './phase4SeedData';
+import { generatePhase5SeedData } from './phase5SeedData';
+import { generatePhase6SeedData } from './phase6SeedData';
+import { generatePhase7SeedData } from './phase7SeedData';
+import { generatePhase9ASeedData } from '../../plugins/mock-exams/phase9ASeedData';
+import { generatePhase9BSeedData } from '../../plugins/sida-analytics/phase9BSeedData';
+import { generatePhase9CSeedData } from '../../services/phase9c/phase9cSeedData';
+import { generatePhase9DSeedData } from '../../services/phase9d/phase9dSeedData';
 
-export interface SeedDataset {
-  schools: School[];
-  classes: ClassRoom[];
-  students: Student[];
-  teachers: Teacher[];
-  schedules: ScheduleSlot[];
-  student_attendance: StudentAttendanceRecord[];
-  staff_attendance: StaffAttendanceRecord[];
-  substitutions: SubstitutionRecord[];
-  daily_logs: DailyLogEntry[];
-  school_plugin_states: SchoolPluginState[];
-  curriculum_topics: CurriculumTopic[];
-  media_resources: MediaResource[];
-  chat_outbox: ChatOutboxItem[];
-  gradebook_entries: GradebookEntry[];
-  lesson_plans: LessonPlanRecord[];
-  gradebook_weights: GradebookWeightConfig[];
-  grade_appeals: GradeAppeal[];
-  homework_assignments: HomeworkAssignment[];
-  homework_submissions: HomeworkSubmission[];
-  student_rewards: StudentReward[];
-  question_bank: QuestionBankItem[];
-  class_chat_draft_queue: ClassChatDraftItem[];
-  exam_question_basket: ExamBasketItem[];
-  flipped_lessons: FlippedVideoLesson[];
-  flipped_telemetry: FlippedVideoTelemetry[];
-  flipped_questions: FlippedTimestampQuestion[];
-  online_class_sessions: OnlineClassSession[];
-  online_class_attendance: OnlineClassAttendanceRecord[];
-  online_exams: OnlineExam[];
-  online_exam_submissions: OnlineExamSubmission[];
-  student_360_signals: Student360Signal[];
-  parent_staff_messages: ParentStaffMessage[];
-  class_chat_rooms: ClassChatRoomConfig[];
-  class_chat_messages: ClassChatMessage[];
-  appointment_slots: AppointmentSlot[];
-  electronic_forms: ElectronicForm[];
-  electronic_form_responses: ElectronicFormResponse[];
-  notification_templates: NotificationTemplate[];
-  sida_grade_audit_logs: SidaGradeAuditLog[];
-  in_person_exam_halls: InPersonExamHall[];
-  in_person_exam_sessions: InPersonExamSession[];
-  exam_seating_charts: ExamSeatingChart[];
-  student_profiles: StudentElectronicProfile[];
-  staff_profiles: StaffElectronicProfile[];
-  sida_speed_entry_ticks: SidaSpeedEntryRecord[];
-  user_appearance_prefs: UserAppearancePreference[];
-  school_branding_configs: SchoolBrandingConfig[];
-  finance_fee_plans: FinanceFeePlan[];
-  finance_student_ledgers: FinanceStudentLedger[];
-  finance_payments: FinancePaymentRecord[];
-  finance_expenses: FinanceExpenseRecord[];
-  remedial_plans: RemedialPlanRecord[];
-  anonymous_surveys: AnonymousSurvey[];
-  survey_participation_receipts: SurveyParticipationReceipt[];
-  survey_anonymous_responses: SurveyAnonymousResponse[];
-  td_courses: TeacherDevCourse[];
-  td_progress: TeacherDevProgress[];
-  td_certificates: TeacherDevCertificate[];
-  td_school_settings: TeacherDevSchoolSettings[];
-  educational_complexes: EducationalComplex[];
-  managed_admin_accounts: ManagedAdminAccount[];
-  role_governance_configs: RoleGovernanceConfig[];
-  global_system_configs: GlobalSystemConfig[];
-  super_admin_audit_logs: SuperAdminAuditEntry[];
-  academic_years: AcademicYear[];
-  mock_exams: MockExam[];
-  mock_exam_attempts: MockExamAttempt[];
-  sida_appeal_windows: SidaAppealWindowConfig[];
-  sida_remedial_groups: SidaRemedialGroupRecord[];
-  sida_class_balancing_drafts: SidaClassBalancingDraft[];
-  sida_analytics_grades: SidaAnalyticsGradeRecord[];
-  security_audit_logs: SecurityAuditLogEntry[];
-  smart_content_archive: SmartContentArchiveItem[];
-  school_announcements: SchoolAnnouncement[];
-  student_transfer_logs: StudentTransferLog[];
-  notification_read_receipts: NotificationReadReceipt[];
-  recovery_snapshots: RecoverySnapshotRecord[];
-  import_mapping_templates: ImportMappingTemplate[];
-  discipline_records: DisciplineRecord[];
-  discipline_pledges: DisciplinePledge[];
-  student_exit_passes: StudentExitPass[];
-  staff_leave_requests: StaffLeaveRequest[];
-  counseling_sessions: CounselingSession[];
-  counseling_clinical_notes: CounselingClinicalNote[];
-  virtual_class_sessions: VirtualClassSession[];
-  virtual_class_attendance: VirtualClassAttendance[];
-  public_portal_configs: PublicPortalConfig[];
-  public_portal_news: PublicPortalNews[];
-  public_portal_honors: PublicPortalHonor[];
-  public_prereg_requests: PublicPreRegRequest[];
-  office_letters: OfficeLetter[];
-}
+import {
+  ALL_INSTALLABLE_ADDON_PLUGIN_IDS,
+  DEFAULT_ENABLED_PLUGIN_IDS,
+  OPTIONAL_DEFAULT_DISABLED_PLUGIN_SET,
+  PHASE55_PLUGIN_IDS,
+  type SeedDataset,
+} from './seedConstants';
 
-export const PHASE55_PLUGIN_IDS = [] as const;
+export { DEFAULT_ENABLED_PLUGIN_IDS, PHASE55_PLUGIN_IDS, type SeedDataset };
 
 const DEFAULT_WORKDAYS: PersianWeekdayIndex[] = [3, 4, 5, 6]; // سه‌شنبه، چهارشنبه، پنج‌شنبه و جمعه
-
-export const DEFAULT_ENABLED_PLUGIN_IDS = [
-  'student-attendance',
-  'staff-attendance',
-  'substitution',
-  'daily-log',
-  ...PHASE2_PLUGIN_IDS,
-  ...PHASE25_PLUGIN_IDS,
-  ...PHASE3_PLUGIN_IDS,
-  ...PHASE35_PLUGIN_IDS,
-  ...PHASE4_PLUGIN_IDS,
-  ...PHASE5_PLUGIN_IDS,
-  ...PHASE55_PLUGIN_IDS,
-  ...PHASE6_PLUGIN_IDS,
-  ...PHASE7_PLUGIN_IDS,
-  ...PHASE9A_PLUGIN_IDS,
-  ...PHASE9B_PLUGIN_IDS,
-  ...PHASE9C_PLUGIN_IDS,
-  ...PHASE9D_PLUGIN_IDS,
-] as const;
 
 const SUBJECTS_BY_PERIOD: Record<PeriodNumber, string[]> = {
   1: ['فارسی و نگارش', 'ریاضی', 'قرآن و هدیه‌ها', 'علوم تجربی', 'ریاضی'],
@@ -380,14 +265,14 @@ export function generateSeedDataset(anchorTodayJalali?: string): SeedDataset {
       updatedAt: nowIso,
     });
 
-    // Seed plugin states (all 4 Phase 1 + 6 Phase 2 add-ons installed & enabled by default per school)
-    for (const pluginId of DEFAULT_ENABLED_PLUGIN_IDS) {
+    // Seed plugin states (optional add-ons start installed=true, enabled=false so admins can enable them in AddonsManagerPage)
+    for (const pluginId of ALL_INSTALLABLE_ADDON_PLUGIN_IDS) {
       school_plugin_states.push({
         id: `${schoolId}:${pluginId}`,
         schoolId,
         pluginId,
         installed: true,
-        enabled: true,
+        enabled: !OPTIONAL_DEFAULT_DISABLED_PLUGIN_SET.has(pluginId),
         updatedAt: nowIso,
         updatedBy: 'سیستم (راه‌اندازی اولیه)',
       });
@@ -783,6 +668,8 @@ export function generateSeedDataset(anchorTodayJalali?: string): SeedDataset {
     notification_read_receipts: [],
     recovery_snapshots: [],
     import_mapping_templates: [],
+    admission_applicants: [],
+    admission_grade_capacities: [],
   };
 }
 

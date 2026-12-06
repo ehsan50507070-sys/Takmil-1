@@ -1,6 +1,10 @@
+import { lazy } from 'react';
 import type { PluginManifest } from '../../core/plugins/types';
-import { SubstitutionPage } from './SubstitutionPage';
 import { SubstitutionWidget } from './SubstitutionWidget';
+
+const SubstitutionPage = lazy(() =>
+  import('./SubstitutionPage').then((m) => ({ default: m.SubstitutionPage }))
+);
 
 export const substitutionManifest: PluginManifest = {
   id: 'substitution',

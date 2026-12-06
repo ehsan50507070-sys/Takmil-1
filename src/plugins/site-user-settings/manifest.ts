@@ -1,5 +1,9 @@
+import { lazy } from 'react';
 import type { PluginManifest } from '../../core/plugins/types';
-import { SiteUserSettingsPage } from './SiteUserSettingsPage';
+
+const SiteUserSettingsPage = lazy(() =>
+  import('./SiteUserSettingsPage').then((m) => ({ default: m.SiteUserSettingsPage }))
+);
 
 export const siteUserSettingsManifest: PluginManifest = {
   id: 'site-user-settings',

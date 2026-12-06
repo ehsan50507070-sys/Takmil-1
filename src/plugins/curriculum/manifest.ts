@@ -1,6 +1,10 @@
+import { lazy } from 'react';
 import type { PluginManifest } from '../../core/plugins/types';
-import { CurriculumPage } from './CurriculumPage';
 import { CurriculumWidget } from './CurriculumWidget';
+
+const CurriculumPage = lazy(() =>
+  import('./CurriculumPage').then((m) => ({ default: m.CurriculumPage }))
+);
 
 export const curriculumManifest: PluginManifest = {
   id: 'curriculum',

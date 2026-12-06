@@ -1,6 +1,10 @@
+import { lazy } from 'react';
 import type { PluginManifest } from '../../core/plugins/types';
-import { FlippedVideoPage } from './FlippedVideoPage';
 import { FlippedVideoWidget } from './FlippedVideoWidget';
+
+const FlippedVideoPage = lazy(() =>
+  import('./FlippedVideoPage').then((m) => ({ default: m.FlippedVideoPage }))
+);
 
 export const flippedVideoManifest: PluginManifest = {
   id: 'flipped-video',

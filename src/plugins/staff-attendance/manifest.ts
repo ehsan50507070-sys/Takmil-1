@@ -1,6 +1,10 @@
+import { lazy } from 'react';
 import type { PluginManifest } from '../../core/plugins/types';
-import { StaffAttendancePage } from './StaffAttendancePage';
 import { StaffAttendanceWidget } from './StaffAttendanceWidget';
+
+const StaffAttendancePage = lazy(() =>
+  import('./StaffAttendancePage').then((m) => ({ default: m.StaffAttendancePage }))
+);
 
 export const staffAttendanceManifest: PluginManifest = {
   id: 'staff-attendance',

@@ -1,6 +1,10 @@
 // Non-Destructive Plugin Manifest: Appointments & Student 360° Summary Sheet (Phase 4)
+import { lazy } from 'react';
 import type { PluginManifest } from '../../core/plugins/types';
-import { AppointmentsPage } from './AppointmentsPage';
+
+const AppointmentsPage = lazy(() =>
+  import('./AppointmentsPage').then((m) => ({ default: m.AppointmentsPage }))
+);
 
 export const appointmentsManifest: PluginManifest = {
   id: 'appointments',

@@ -1,7 +1,11 @@
 // Plugin Manifest: Standalone Question Bank («بانک سوالات» - Phase 2.5)
+import { lazy } from 'react';
 import type { PluginManifest } from '../../core/plugins/types';
-import { QuestionBankPage } from './QuestionBankPage';
 import { QuestionBankWidget } from './QuestionBankWidget';
+
+const QuestionBankPage = lazy(() =>
+  import('./QuestionBankPage').then((m) => ({ default: m.QuestionBankPage }))
+);
 
 export const questionBankManifest: PluginManifest = {
   id: 'question-bank',

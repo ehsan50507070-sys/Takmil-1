@@ -1,5 +1,9 @@
+import { lazy } from 'react';
 import type { PluginManifest } from '../../core/plugins/types';
-import { ElectronicProfilesPage } from './ElectronicProfilesPage';
+
+const ElectronicProfilesPage = lazy(() =>
+  import('./ElectronicProfilesPage').then((m) => ({ default: m.ElectronicProfilesPage }))
+);
 
 export const electronicProfilesManifest: PluginManifest = {
   id: 'electronic-profiles',

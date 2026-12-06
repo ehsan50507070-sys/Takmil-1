@@ -19,7 +19,7 @@ import type {
   RepositoryChangeListener,
   StorageBackendMode,
 } from '../data/repository';
-import type { SeedDataset } from '../data/seedData';
+import { createEmptySeedDataset, type SeedDataset } from '../data/seedConstants';
 import {
   DEFAULT_PANIC_MODE_STATE,
   extractRecordDisplayTitle,
@@ -29,10 +29,9 @@ import {
 } from '../security/DataIntegrityGuard';
 import { CURRENT_SCHEMA_VERSION } from '../storage/MigrationEngine';
 import {
-  generateTrainingSandboxDataset,
   TRAINING_SANDBOX_SCHOOL_ID,
   TRAINING_SANDBOX_STORAGE_KEY,
-} from './trainingSandboxSeed';
+} from './trainingSandboxConstants';
 
 const SANDBOX_COLLECTIONS: readonly CollectionName[] = [
   'schools',
@@ -126,6 +125,8 @@ const SANDBOX_COLLECTIONS: readonly CollectionName[] = [
   'public_portal_honors',
   'public_prereg_requests',
   'office_letters',
+  'admission_applicants',
+  'admission_grade_capacities',
 ] as const;
 
 export class TrainingSandboxRepository implements IDataRepository {
@@ -133,6 +134,7 @@ export class TrainingSandboxRepository implements IDataRepository {
   public readonly schemaVersion: number = CURRENT_SCHEMA_VERSION;
 
   private cache: SeedDataset | null = null;
+  private initPromise: Promise<SeedDataset> | null = null;
   private authContext: AuthGuardContext | null = null;
   private listeners = new Set<RepositoryChangeListener>();
   private readonly tabId = `sandbox_${Math.random().toString(36).slice(2, 9)}`;
@@ -144,9 +146,7 @@ export class TrainingSandboxRepository implements IDataRepository {
   private rollingSnapshots: DailyRollingSnapshot[] = [];
   private preMigrationSnap: string | null = null;
 
-  private ensureCache(): SeedDataset {
-    if (this.cache) return this.cache;
-    // Try hydrating from isolated sessionStorage (auto-clears on browser tab close)
+  private readSessionStorageCache(): SeedDataset | null {
     try {
       if (typeof window !== 'undefined' && window.sessionStorage) {
         const raw = window.sessionStorage.getItem(TRAINING_SANDBOX_STORAGE_KEY);
@@ -158,17 +158,46 @@ export class TrainingSandboxRepository implements IDataRepository {
             parsed.schools.length === 1 &&
             parsed.schools[0]?.id === TRAINING_SANDBOX_SCHOOL_ID
           ) {
-            this.cache = parsed;
-            return this.cache;
+            return parsed;
           }
         }
       }
     } catch {
-      // Fall through to fresh fictional seed
+      // Ignore corrupt sessionStorage and fall back to fresh lazy seed
     }
-    this.cache = generateTrainingSandboxDataset();
-    this.persistToSessionStorage();
-    return this.cache;
+    return null;
+  }
+
+  private ensureCache(): SeedDataset {
+    if (this.cache) return this.cache;
+    const stored = this.readSessionStorageCache();
+    if (stored) {
+      this.cache = stored;
+      return this.cache;
+    }
+    return createEmptySeedDataset();
+  }
+
+  private async ensureLoaded(): Promise<SeedDataset> {
+    if (this.cache && this.cache.schools.length > 0) return this.cache;
+    const stored = this.readSessionStorageCache();
+    if (stored) {
+      this.cache = stored;
+      return this.cache;
+    }
+    if (!this.initPromise) {
+      this.initPromise = (async () => {
+        const { generateTrainingSandboxDataset } = await import('./trainingSandboxSeed');
+        const generated = generateTrainingSandboxDataset();
+        this.cache = generated;
+        this.persistToSessionStorage();
+        this.emitChange({ type: 'reset' });
+        return generated;
+      })().finally(() => {
+        this.initPromise = null;
+      });
+    }
+    return this.initPromise;
   }
 
   private persistToSessionStorage(): void {
@@ -198,7 +227,7 @@ export class TrainingSandboxRepository implements IDataRepository {
   }
 
   public async init(): Promise<StorageBackendMode> {
-    this.ensureCache();
+    await this.ensureLoaded();
     return this.backendMode;
   }
 
@@ -450,6 +479,7 @@ export class TrainingSandboxRepository implements IDataRepository {
   }
 
   public async resetToSeed(): Promise<void> {
+    const { generateTrainingSandboxDataset } = await import('./trainingSandboxSeed');
     this.cache = generateTrainingSandboxDataset();
     this.panicState = { ...DEFAULT_PANIC_MODE_STATE };
     this.persistToSessionStorage();

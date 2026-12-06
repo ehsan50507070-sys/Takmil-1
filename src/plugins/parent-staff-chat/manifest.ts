@@ -1,7 +1,11 @@
 // Manifest for Private Parent-Staff Chat Plugin (Phase 3.5)
+import { lazy } from 'react';
 import type { PluginManifest } from '../../core/plugins/types';
-import { ParentStaffChatPage } from './ParentStaffChatPage';
 import { ParentStaffChatWidget } from './ParentStaffChatWidget';
+
+const ParentStaffChatPage = lazy(() =>
+  import('./ParentStaffChatPage').then((m) => ({ default: m.ParentStaffChatPage }))
+);
 
 export const parentStaffChatManifest: PluginManifest = {
   id: 'parent-staff-chat',

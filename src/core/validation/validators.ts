@@ -314,6 +314,8 @@ export function validateBackupPayload(raw: unknown): ValidationResult<BackupPayl
     'public_portal_honors',
     'public_prereg_requests',
     'office_letters',
+    'admission_applicants',
+    'admission_grade_capacities',
   ] as const;
 
   const checkCollectionArray = (col: string, arr: unknown[]) => {
@@ -869,4 +871,84 @@ export function validateOnlineExamInput(input: {
     errors.push('آزمون باید حداقل شامل یک سوال باشد.');
   }
   return errors.length > 0 ? { valid: false, errors } : { valid: true, data: true, errors: [] };
+}
+
+export interface ApplicantFormInput {
+  fullName: string;
+  nationalId: string;
+  requestedGradeLevel: number;
+  parentName: string;
+  parentMobile: string;
+  previousSchool: string;
+  previousGpa: number;
+  registeredAtJalali: string;
+  interviewDateJalali?: string;
+}
+
+export function validateApplicantFormInput(
+  input: ApplicantFormInput,
+  existingNationalIds: string[] = []
+): ValidationResult<ApplicantFormInput> {
+  const errors: string[] = [];
+  const fullName = input.fullName.trim();
+  const nationalId = toAsciiDigits(input.nationalId).replace(/[\s-]/g, '');
+  const parentName = input.parentName.trim();
+  const parentMobile = toAsciiDigits(input.parentMobile).replace(/[\s-]/g, '');
+  const previousSchool = input.previousSchool.trim();
+  const registeredAtJalali = toAsciiDigits(input.registeredAtJalali).trim();
+  const interviewDateJalali = input.interviewDateJalali
+    ? toAsciiDigits(input.interviewDateJalali).trim()
+    : undefined;
+
+  if (fullName.length < 3) {
+    errors.push('نام و نام خانوادگی متقاضی باید حداقل ۳ کاراکتر باشد.');
+  }
+  if (!validateIranianNationalId(nationalId)) {
+    errors.push('کد ملی ۱۰ رقمی معتبر نیست (رقم کنترلی صحیح نمی‌باشد).');
+  } else if (existingNationalIds.includes(nationalId)) {
+    errors.push('متقاضی دیگری با این کد ملی قبلاً در این مدرسه ثبت شده است.');
+  }
+  if (
+    !Number.isInteger(input.requestedGradeLevel) ||
+    input.requestedGradeLevel < 1 ||
+    input.requestedGradeLevel > 12
+  ) {
+    errors.push('پایه مورد تقاضا باید عددی بین ۱ تا ۱۲ باشد.');
+  }
+  if (parentName.length < 3) {
+    errors.push('نام و نام خانوادگی ولی باید حداقل ۳ کاراکتر باشد.');
+  }
+  if (!validateIranianMobile(parentMobile)) {
+    errors.push('شماره موبایل ولی باید ۱۱ رقم و با ۰۹ شروع شود.');
+  }
+  if (previousSchool.length < 2) {
+    errors.push('نام مدرسه قبلی را وارد کنید (در صورت ورودی اول، بنویسید «پیش‌دبستانی»).');
+  }
+  if (!validateGradeScore(input.previousGpa)) {
+    errors.push('معدل سال قبل باید عددی بین ۰ تا ۲۰ باشد.');
+  }
+  if (!validateJalaliDate(registeredAtJalali)) {
+    errors.push('تاریخ ثبت‌نام شمسی معتبر نیست (مثال: ۱۴۰۵/۰۴/۱۵).');
+  }
+  if (interviewDateJalali && !validateJalaliDate(interviewDateJalali)) {
+    errors.push('تاریخ مصاحبه شمسی معتبر نیست (مثال: ۱۴۰۵/۰۴/۲۰).');
+  }
+
+  if (errors.length > 0) {
+    return { valid: false, errors };
+  }
+  return {
+    valid: true,
+    data: {
+      ...input,
+      fullName,
+      nationalId,
+      parentName,
+      parentMobile,
+      previousSchool,
+      registeredAtJalali,
+      interviewDateJalali,
+    },
+    errors: [],
+  };
 }

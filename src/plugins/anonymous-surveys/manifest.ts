@@ -1,5 +1,9 @@
+import { lazy } from 'react';
 import type { PluginManifest } from '../../core/plugins/types';
-import { AnonymousSurveysPage } from './AnonymousSurveysPage';
+
+const AnonymousSurveysPage = lazy(() =>
+  import('./AnonymousSurveysPage').then((m) => ({ default: m.AnonymousSurveysPage }))
+);
 
 export const anonymousSurveysManifest: PluginManifest = {
   id: 'anonymous-surveys',

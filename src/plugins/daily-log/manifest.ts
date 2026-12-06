@@ -1,6 +1,10 @@
+import { lazy } from 'react';
 import type { PluginManifest } from '../../core/plugins/types';
-import { DailyLogPage } from './DailyLogPage';
 import { DailyLogWidget } from './DailyLogWidget';
+
+const DailyLogPage = lazy(() =>
+  import('./DailyLogPage').then((m) => ({ default: m.DailyLogPage }))
+);
 
 export const dailyLogManifest: PluginManifest = {
   id: 'daily-log',

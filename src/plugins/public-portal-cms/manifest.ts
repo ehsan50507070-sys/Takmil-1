@@ -16,9 +16,10 @@ export const publicPortalCmsManifest: PluginManifest = {
   phase: 9,
   category: 'communication',
   categoryLabelFa: 'اطلاع‌رسانی و ارتباطات',
+  sidebarGroup: 'system_sida',
   iconName: 'Globe',
   isCore: false,
-  defaultEnabled: true,
+  defaultEnabled: false,
   route: '/public-portal-cms',
   allowedRoles: ['super_admin', 'principal'],
   dataStores: [

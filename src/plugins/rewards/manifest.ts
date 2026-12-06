@@ -1,7 +1,11 @@
 // Plugin Manifest: Class Rewards & Auto A4 Certificate Generator (Phase 2 Add-on 10)
+import { lazy } from 'react';
 import type { PluginManifest } from '../../core/plugins/types';
-import { RewardsPage } from './RewardsPage';
 import { RewardsWidget } from './RewardsWidget';
+
+const RewardsPage = lazy(() =>
+  import('./RewardsPage').then((m) => ({ default: m.RewardsPage }))
+);
 
 export const rewardsManifest: PluginManifest = {
   id: 'rewards',

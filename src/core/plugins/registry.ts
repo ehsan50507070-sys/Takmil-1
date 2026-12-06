@@ -1,5 +1,6 @@
 // Central Drop-in Plugin Registry (Core + Phase 1 Active Add-ons + Phase 2-6 Roadmap Catalog)
 // Adding future add-ons requires ONLY creating src/plugins/<new-id>/ and appending its manifest here.
+import { admissionsManifest } from '../../plugins/admissions/manifest';
 import { anonymousSurveysManifest } from '../../plugins/anonymous-surveys/manifest';
 import { appointmentsManifest } from '../../plugins/appointments/manifest';
 import { classChatManifest } from '../../plugins/class-chat/manifest';
@@ -36,9 +37,11 @@ import { publicPortalCmsManifest } from '../../plugins/public-portal-cms/manifes
 import { virtualClassesManifest } from '../../plugins/virtual-classes/manifest';
 import { lazy } from 'react';
 import { DashboardPage } from '../dashboard/DashboardPage';
-import { SubjectsHubPage } from '../subjects/SubjectsHubPage';
-import type { PluginManifest } from './types';
+import type { PluginManifest, SidebarGroupDefinition, SidebarGroupId } from './types';
 
+const SubjectsHubPage = lazy(() =>
+  import('../subjects/SubjectsHubPage').then((m) => ({ default: m.SubjectsHubPage }))
+);
 const SmartArchivePage = lazy(() =>
   import('../archive/SmartArchivePage').then((m) => ({ default: m.SmartArchivePage }))
 );
@@ -408,10 +411,109 @@ const PHASE9C_ADDONS: PluginManifest[] = [
 const PHASE9D_ADDONS: PluginManifest[] = [
   publicPortalCmsManifest,
   officeAutomationManifest,
+  admissionsManifest,
 ];
 
-export const PLUGIN_REGISTRY: PluginManifest[] = [
-  ...CORE_MANIFESTS,
+// 6 logical sidebar groups for clean, distraction-free navigation
+export const SIDEBAR_GROUP_DEFINITIONS: readonly SidebarGroupDefinition[] = [
+  {
+    id: 'teaching_class',
+    titleFa: 'آموزش و کلاس',
+    iconName: 'BookOpenCheck',
+    order: 1,
+  },
+  {
+    id: 'assessment_exams',
+    titleFa: 'سنجش و ارزشیابی',
+    iconName: 'FileCheck2',
+    order: 2,
+  },
+  {
+    id: 'communication_interaction',
+    titleFa: 'ارتباطات و تعامل',
+    iconName: 'MessageSquare',
+    order: 3,
+  },
+  {
+    id: 'discipline_counseling',
+    titleFa: 'انضباطی و مشاوره',
+    iconName: 'HeartHandshake',
+    order: 4,
+  },
+  {
+    id: 'admin_finance',
+    titleFa: 'اداری و مالی',
+    iconName: 'Wallet',
+    order: 5,
+  },
+  {
+    id: 'system_sida',
+    titleFa: 'سامانه و سیدا',
+    iconName: 'BarChart3',
+    order: 6,
+  },
+] as const;
+
+export const PLUGIN_SIDEBAR_GROUP_MAP: Readonly<Record<string, SidebarGroupId>> = {
+  // ۱. آموزش و کلاس
+  'student-attendance': 'teaching_class',
+  timetable: 'teaching_class',
+  curriculum: 'teaching_class',
+  'media-hub': 'teaching_class',
+  gradebook: 'teaching_class',
+  homework: 'teaching_class',
+  rewards: 'teaching_class',
+  'flipped-video': 'teaching_class',
+  'virtual-classes': 'teaching_class',
+
+  // ۲. سنجش و ارزشیابی
+  'online-exams': 'assessment_exams',
+  'mock-exams': 'assessment_exams',
+  'exams-management': 'assessment_exams',
+  'question-bank': 'assessment_exams',
+
+  // ۳. ارتباطات و تعامل
+  'class-chat': 'communication_interaction',
+  'parent-staff-chat': 'communication_interaction',
+  appointments: 'communication_interaction',
+  'electronic-forms': 'communication_interaction',
+  'anonymous-surveys': 'communication_interaction',
+  'notification-templates': 'communication_interaction',
+  'parent-portal': 'communication_interaction',
+
+  // ۴. انضباطی و مشاوره
+  discipline: 'discipline_counseling',
+  'leave-exit': 'discipline_counseling',
+  counseling: 'discipline_counseling',
+  'daily-log': 'discipline_counseling',
+
+  // ۵. اداری و مالی
+  admissions: 'admin_finance',
+  finance: 'admin_finance',
+  'office-automation': 'admin_finance',
+  'staff-attendance': 'admin_finance',
+  substitution: 'admin_finance',
+
+  // ۶. سامانه و سیدا
+  'sida-bridge': 'system_sida',
+  'sida-analytics': 'system_sida',
+  'smart-analytics': 'system_sida',
+  'electronic-profiles': 'system_sida',
+  'public-portal-cms': 'system_sida',
+  'teacher-development': 'system_sida',
+};
+
+export function getPluginSidebarGroup(manifest: PluginManifest): SidebarGroupId {
+  return manifest.sidebarGroup ?? PLUGIN_SIDEBAR_GROUP_MAP[manifest.id] ?? 'system_sida';
+}
+
+// Optional add-ons disabled by default on fresh installs (toggleable anytime in AddonsManagerPage)
+const OPTIONAL_DEFAULT_DISABLED_IDS = new Set<string>([
+  'public-portal-cms',
+  'teacher-development',
+]);
+
+const RAW_ADDON_MANIFESTS: PluginManifest[] = [
   ...PHASE1_ADDONS,
   ...PHASE2_ADDONS,
   ...PHASE3_ADDONS,
@@ -422,4 +524,17 @@ export const PLUGIN_REGISTRY: PluginManifest[] = [
   ...PHASE9A_ADDONS,
   ...PHASE9C_ADDONS,
   ...PHASE9D_ADDONS,
+];
+
+const GROUPED_ADDON_MANIFESTS: PluginManifest[] = RAW_ADDON_MANIFESTS.map((manifest) => ({
+  ...manifest,
+  sidebarGroup: getPluginSidebarGroup(manifest),
+  defaultEnabled: OPTIONAL_DEFAULT_DISABLED_IDS.has(manifest.id)
+    ? false
+    : manifest.defaultEnabled,
+}));
+
+export const PLUGIN_REGISTRY: PluginManifest[] = [
+  ...CORE_MANIFESTS,
+  ...GROUPED_ADDON_MANIFESTS,
 ];

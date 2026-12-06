@@ -4,6 +4,7 @@ import {
   AlertOctagon,
   Building2,
   CalendarRange,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Eye,
@@ -35,6 +36,8 @@ import { SystemBrandLogo } from '../branding/BrandLogo';
 import { CommandPalette } from '../components/CommandPalette';
 import { useSchoolData } from '../data/DataContext';
 import { NotificationCenter } from '../notifications/NotificationCenter';
+import { getPluginSidebarGroup, SIDEBAR_GROUP_DEFINITIONS } from '../plugins/registry';
+import type { SidebarGroupId } from '../plugins/types';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
 import { useRouter } from '../router/RouterContext';
 import { useIdleLogout } from '../security/securityGuard';
@@ -43,6 +46,36 @@ import { DEFAULT_COMPLEX_ID, evaluateModulePermission } from '../super-admin/sup
 import { TrainingSandboxBanner } from '../training-sandbox/TrainingSandboxBanner';
 import { PluginIcon } from './IconResolver';
 import { useToast } from './ToastContext';
+
+const SIDEBAR_GROUPS_STORAGE_KEY = 'golestan_sidebar_expanded_groups_v1';
+
+const DEFAULT_EXPANDED_GROUPS: Record<SidebarGroupId, boolean> = {
+  teaching_class: true,
+  assessment_exams: false,
+  communication_interaction: false,
+  discipline_counseling: false,
+  admin_finance: false,
+  system_sida: false,
+};
+
+function readStoredExpandedGroups(): Record<SidebarGroupId, boolean> {
+  try {
+    const raw = window.localStorage.getItem(SIDEBAR_GROUPS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_EXPANDED_GROUPS };
+    const parsed = JSON.parse(raw) as Partial<Record<SidebarGroupId, boolean>>;
+    return {
+      teaching_class:
+        typeof parsed.teaching_class === 'boolean' ? parsed.teaching_class : true,
+      assessment_exams: Boolean(parsed.assessment_exams),
+      communication_interaction: Boolean(parsed.communication_interaction),
+      discipline_counseling: Boolean(parsed.discipline_counseling),
+      admin_finance: Boolean(parsed.admin_finance),
+      system_sida: Boolean(parsed.system_sida),
+    };
+  } catch {
+    return { ...DEFAULT_EXPANDED_GROUPS };
+  }
+}
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const {
@@ -279,6 +312,81 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     [notificationCenter.sidebarBadges, unreadParentChatCount]
   );
 
+  const [expandedGroups, setExpandedGroups] = useState<Record<SidebarGroupId, boolean>>(() =>
+    readStoredExpandedGroups()
+  );
+
+  const groupedAddonNav = useMemo(() => {
+    const buckets = new Map<SidebarGroupId, typeof addonNavItems>();
+    for (const item of addonNavItems) {
+      const groupId = getPluginSidebarGroup(item.manifest);
+      const bucket = buckets.get(groupId);
+      if (bucket) {
+        bucket.push(item);
+      } else {
+        buckets.set(groupId, [item]);
+      }
+    }
+    return SIDEBAR_GROUP_DEFINITIONS.map((def) => {
+      const items = buckets.get(def.id) ?? [];
+      const totalBadgeCount = items.reduce(
+        (sum, item) => sum + getItemBadgeCount(item.manifest.id),
+        0
+      );
+      const hasActiveItem = items.some((item) => isNavRouteActive(item.manifest.route));
+      return {
+        ...def,
+        items,
+        totalBadgeCount,
+        hasActiveItem,
+      };
+    }).filter((group) => group.items.length > 0);
+  }, [addonNavItems, getItemBadgeCount, isNavRouteActive]);
+
+  const activeAddonGroupId = useMemo(
+    () => groupedAddonNav.find((g) => g.hasActiveItem)?.id ?? null,
+    [groupedAddonNav]
+  );
+
+  useEffect(() => {
+    if (!activeAddonGroupId) return;
+    setExpandedGroups((prev) => {
+      if (prev[activeAddonGroupId]) return prev;
+      const next = { ...prev, [activeAddonGroupId]: true };
+      try {
+        window.localStorage.setItem(SIDEBAR_GROUPS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage quota issues
+      }
+      return next;
+    });
+  }, [activeAddonGroupId]);
+
+  const toggleSidebarGroup = useCallback((groupId: SidebarGroupId) => {
+    setExpandedGroups((prev) => {
+      const next = { ...prev, [groupId]: !prev[groupId] };
+      try {
+        window.localStorage.setItem(SIDEBAR_GROUPS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage quota issues
+      }
+      return next;
+    });
+  }, []);
+
+  const getAddonDisplayLabel = useCallback(
+    (manifestId: string, shortNameFa: string) => {
+      const roleDefaultLabel =
+        activeRole === 'parent' && manifestId === 'student-attendance'
+          ? 'حضور و غیاب فرزند من'
+          : activeRole === 'teacher' && manifestId === 'staff-attendance'
+            ? 'برنامه و کارکرد من'
+            : shortNameFa;
+      return getSectionTitle(manifestId, roleDefaultLabel);
+    },
+    [activeRole, getSectionTitle]
+  );
+
   const activeNavClass = 'brand-nav-active';
 
   const handleNavClick = (route: string) => {
@@ -407,73 +515,149 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             })}
           </div>
 
-          {/* Active Operational Add-ons Section */}
-          <div className="space-y-1">
+          {/* Active Operational Add-ons Organized in 6 Logical Collapsible Groups */}
+          <div className="space-y-2">
             {!sidebarCollapsed && (
-              <div className="px-3 pb-1 flex items-center justify-between text-[11px] font-semibold text-slate-400 dark:text-slate-500">
+              <div className="px-3 pb-0.5 flex items-center justify-between text-[11px] font-semibold text-slate-400 dark:text-slate-500">
                 <span>
                   {activeRole === 'student'
                     ? 'امکانات دانش‌آموز'
                     : activeRole === 'parent'
                       ? 'امکانات پنل خانواده'
-                      : 'بسته‌های الحاقی فعال'}
+                      : 'بخش‌ها و ماژول‌ها'}
                 </span>
                 <span className="tabular-nums">{toPersianDigits(addonNavItems.length)}</span>
               </div>
             )}
-            {addonNavItems.length === 0 ? (
+            {groupedAddonNav.length === 0 ? (
               !sidebarCollapsed && (
                 <div className="px-3 py-2 text-xs text-slate-400">
                   بسته عملیاتی فعالی وجود ندارد.
                 </div>
               )
-            ) : (
-              addonNavItems.map((item) => {
-                const isActive = isNavRouteActive(item.manifest.route);
-                const roleDefaultLabel =
-                  activeRole === 'parent' && item.manifest.id === 'student-attendance'
-                    ? 'حضور و غیاب فرزند من'
-                    : activeRole === 'teacher' && item.manifest.id === 'staff-attendance'
-                      ? 'برنامه و کارکرد من'
-                      : item.manifest.shortNameFa;
-                const displayLabel = getSectionTitle(item.manifest.id, roleDefaultLabel);
-                const badgeCount = getItemBadgeCount(item.manifest.id);
-                return (
-                  <button
-                    key={item.manifest.id}
-                    type="button"
-                    onClick={() => handleNavClick(item.manifest.route)}
-                    title={displayLabel}
-                    className={`sidebar-nav-item w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 text-sm transition-colors relative ${
-                      isActive
-                        ? activeNavClass
-                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70'
-                    } ${sidebarCollapsed ? 'justify-center px-0' : ''}`}
+            ) : sidebarCollapsed ? (
+              <div className="space-y-1">
+                {groupedAddonNav.map((group, groupIndex) => (
+                  <div
+                    key={group.id}
+                    className={
+                      groupIndex > 0
+                        ? 'pt-1.5 mt-1.5 border-t border-slate-100 dark:border-slate-800 space-y-1'
+                        : 'space-y-1'
+                    }
                   >
-                    <PluginIcon name={item.manifest.iconName} className="w-5 h-5 shrink-0" />
-                    {!sidebarCollapsed && (
-                      <>
-                        <span className="truncate whitespace-nowrap flex-1 text-right">
-                          {displayLabel}
-                        </span>
-                        {badgeCount > 0 && (
-                          <span className="relative inline-flex items-center justify-center shrink-0">
-                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-500 opacity-60" />
-                            <span className="relative px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold tabular-nums">
+                    {group.items.map((item) => {
+                      const isActive = isNavRouteActive(item.manifest.route);
+                      const displayLabel = getAddonDisplayLabel(
+                        item.manifest.id,
+                        item.manifest.shortNameFa
+                      );
+                      const badgeCount = getItemBadgeCount(item.manifest.id);
+                      return (
+                        <button
+                          key={item.manifest.id}
+                          type="button"
+                          onClick={() => handleNavClick(item.manifest.route)}
+                          title={`${group.titleFa} — ${displayLabel}`}
+                          className={`sidebar-nav-item w-full min-h-[44px] rounded-xl flex items-center justify-center px-0 text-sm transition-colors relative ${
+                            isActive
+                              ? activeNavClass
+                              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                          }`}
+                        >
+                          <PluginIcon name={item.manifest.iconName} className="w-5 h-5 shrink-0" />
+                          {badgeCount > 0 && (
+                            <span className="absolute top-1.5 left-1.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
                               {toPersianDigits(badgeCount)}
                             </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="space-y-1">
+                {groupedAddonNav.map((group) => {
+                  const isOpen = expandedGroups[group.id];
+                  return (
+                    <div key={group.id} data-sidebar-group={group.id} className="space-y-0.5">
+                      <button
+                        type="button"
+                        onClick={() => toggleSidebarGroup(group.id)}
+                        aria-expanded={isOpen}
+                        className={`w-full min-h-[38px] px-2.5 py-1.5 rounded-xl flex items-center gap-2 text-xs font-bold transition-colors ${
+                          group.hasActiveItem
+                            ? 'text-slate-900 dark:text-slate-100 bg-slate-100/80 dark:bg-slate-800/70'
+                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100/70 dark:hover:bg-slate-800/50 hover:text-slate-900 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        <PluginIcon
+                          name={group.iconName}
+                          className="w-4 h-4 shrink-0 text-slate-500 dark:text-slate-400"
+                        />
+                        <span className="flex-1 text-right truncate">{group.titleFa}</span>
+                        {!isOpen && group.totalBadgeCount > 0 && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold tabular-nums shrink-0">
+                            {toPersianDigits(group.totalBadgeCount)}
                           </span>
                         )}
-                      </>
-                    )}
-                    {sidebarCollapsed && badgeCount > 0 && (
-                      <span className="absolute top-1.5 left-1.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
-                        {toPersianDigits(badgeCount)}
-                      </span>
-                    )}
-                  </button>
-                );
-              })
+                        <span className="text-[11px] font-medium text-slate-400 dark:text-slate-500 tabular-nums shrink-0">
+                          {toPersianDigits(group.items.length)}
+                        </span>
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 shrink-0 text-slate-400 transition-transform duration-150 ${
+                            isOpen ? 'rotate-0' : 'rotate-90'
+                          }`}
+                        />
+                      </button>
+
+                      {isOpen && (
+                        <div className="mr-3 pr-2 border-r border-slate-200/80 dark:border-slate-800 space-y-0.5 pt-0.5 pb-1">
+                          {group.items.map((item) => {
+                            const isActive = isNavRouteActive(item.manifest.route);
+                            const displayLabel = getAddonDisplayLabel(
+                              item.manifest.id,
+                              item.manifest.shortNameFa
+                            );
+                            const badgeCount = getItemBadgeCount(item.manifest.id);
+                            return (
+                              <button
+                                key={item.manifest.id}
+                                type="button"
+                                onClick={() => handleNavClick(item.manifest.route)}
+                                title={displayLabel}
+                                className={`sidebar-nav-item w-full min-h-[40px] px-2.5 rounded-xl flex items-center gap-2.5 text-[13px] transition-colors relative ${
+                                  isActive
+                                    ? activeNavClass
+                                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                                }`}
+                              >
+                                <PluginIcon
+                                  name={item.manifest.iconName}
+                                  className="w-4 h-4 shrink-0"
+                                />
+                                <span className="truncate whitespace-nowrap flex-1 text-right">
+                                  {displayLabel}
+                                </span>
+                                {badgeCount > 0 && (
+                                  <span className="relative inline-flex items-center justify-center shrink-0">
+                                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-500 opacity-60" />
+                                    <span className="relative px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold tabular-nums">
+                                      {toPersianDigits(badgeCount)}
+                                    </span>
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             )}
           </div>
         </nav>
@@ -1093,45 +1277,93 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                   );
                 })}
               </div>
-              {addonNavItems.length > 0 && (
-                <div className="space-y-1">
-                  <div className="px-3 text-[11px] font-semibold text-slate-400">
-                    {activeRole === 'student'
-                      ? 'امکانات دانش‌آموز'
-                      : activeRole === 'parent'
-                        ? 'امکانات پنل خانواده'
-                        : 'بسته‌های فعال'}
+              {groupedAddonNav.length > 0 && (
+                <div className="space-y-2">
+                  <div className="px-3 flex items-center justify-between text-[11px] font-semibold text-slate-400">
+                    <span>
+                      {activeRole === 'student'
+                        ? 'امکانات دانش‌آموز'
+                        : activeRole === 'parent'
+                          ? 'امکانات پنل خانواده'
+                          : 'بخش‌ها و ماژول‌ها'}
+                    </span>
+                    <span className="tabular-nums">{toPersianDigits(addonNavItems.length)}</span>
                   </div>
-                  {addonNavItems.map((item) => {
-                    const roleDefaultLabel =
-                      activeRole === 'parent' && item.manifest.id === 'student-attendance'
-                        ? 'حضور و غیاب فرزند من'
-                        : activeRole === 'teacher' && item.manifest.id === 'staff-attendance'
-                          ? 'برنامه و کارکرد من'
-                          : item.manifest.shortNameFa;
-                    const displayLabel = getSectionTitle(item.manifest.id, roleDefaultLabel);
-                    const badgeCount = getItemBadgeCount(item.manifest.id);
-                    return (
-                      <button
-                        key={item.manifest.id}
-                        type="button"
-                        onClick={() => handleNavClick(item.manifest.route)}
-                        className={`w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 text-sm ${
-                          isNavRouteActive(item.manifest.route)
-                            ? activeNavClass
-                            : 'text-slate-700 dark:text-slate-200'
-                        }`}
-                      >
-                        <PluginIcon name={item.manifest.iconName} className="w-5 h-5 shrink-0" />
-                        <span className="flex-1 text-right truncate">{displayLabel}</span>
-                        {badgeCount > 0 && (
-                          <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold tabular-nums">
-                            {toPersianDigits(badgeCount)}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
+                  <div className="space-y-1">
+                    {groupedAddonNav.map((group) => {
+                      const isOpen = expandedGroups[group.id];
+                      return (
+                        <div key={group.id} data-mobile-sidebar-group={group.id} className="space-y-0.5">
+                          <button
+                            type="button"
+                            onClick={() => toggleSidebarGroup(group.id)}
+                            aria-expanded={isOpen}
+                            className={`w-full min-h-[42px] px-3 rounded-xl flex items-center gap-2.5 text-xs font-bold transition-colors ${
+                              group.hasActiveItem
+                                ? 'text-slate-900 dark:text-slate-100 bg-slate-100 dark:bg-slate-800/80'
+                                : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100/70 dark:hover:bg-slate-800/60'
+                            }`}
+                          >
+                            <PluginIcon
+                              name={group.iconName}
+                              className="w-4 h-4 shrink-0 text-slate-500 dark:text-slate-400"
+                            />
+                            <span className="flex-1 text-right truncate">{group.titleFa}</span>
+                            {!isOpen && group.totalBadgeCount > 0 && (
+                              <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold tabular-nums shrink-0">
+                                {toPersianDigits(group.totalBadgeCount)}
+                              </span>
+                            )}
+                            <span className="text-[11px] font-medium text-slate-400 dark:text-slate-500 tabular-nums shrink-0">
+                              {toPersianDigits(group.items.length)}
+                            </span>
+                            <ChevronDown
+                              className={`w-4 h-4 shrink-0 text-slate-400 transition-transform duration-150 ${
+                                isOpen ? 'rotate-0' : 'rotate-90'
+                              }`}
+                            />
+                          </button>
+
+                          {isOpen && (
+                            <div className="mr-3 pr-2 border-r border-slate-200 dark:border-slate-800 space-y-0.5 pt-0.5 pb-1">
+                              {group.items.map((item) => {
+                                const displayLabel = getAddonDisplayLabel(
+                                  item.manifest.id,
+                                  item.manifest.shortNameFa
+                                );
+                                const badgeCount = getItemBadgeCount(item.manifest.id);
+                                return (
+                                  <button
+                                    key={item.manifest.id}
+                                    type="button"
+                                    onClick={() => handleNavClick(item.manifest.route)}
+                                    className={`w-full min-h-[44px] px-3 rounded-xl flex items-center gap-2.5 text-[13px] ${
+                                      isNavRouteActive(item.manifest.route)
+                                        ? activeNavClass
+                                        : 'text-slate-700 dark:text-slate-200'
+                                    }`}
+                                  >
+                                    <PluginIcon
+                                      name={item.manifest.iconName}
+                                      className="w-4 h-4 shrink-0"
+                                    />
+                                    <span className="flex-1 text-right truncate">
+                                      {displayLabel}
+                                    </span>
+                                    {badgeCount > 0 && (
+                                      <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold tabular-nums">
+                                        {toPersianDigits(badgeCount)}
+                                      </span>
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
             </nav>

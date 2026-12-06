@@ -25,7 +25,7 @@ import { containsPersianLetters, normalizeUsernameInput } from '../security/sani
 import { getLoginLockoutStatus, type LockoutStatus } from '../security/securityGuard';
 import { useLabelContext } from '../super-admin/LabelContext';
 import { getLoginBgPreset } from '../super-admin/superAdminHelpers';
-import { TRAINING_SANDBOX_ROLE_OPTIONS } from '../training-sandbox/trainingSandboxSeed';
+import { TRAINING_SANDBOX_ROLE_OPTIONS } from '../training-sandbox/trainingSandboxConstants';
 import { LOGIN_ROLE_GROUPS, type LoginRoleGroup } from './authService';
 
 const ROLE_ICONS: Record<LoginRoleGroup, React.FC<{ className?: string }>> = {

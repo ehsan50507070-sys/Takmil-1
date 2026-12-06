@@ -5,7 +5,7 @@ import type {
   ReferentialIntegrityReport,
   SoftDeleteVersionFields,
 } from '../../types/domain';
-import type { SeedDataset } from '../data/seedData';
+import type { SeedDataset } from '../data/seedConstants';
 import {
   getCollectionLabelFa,
   runReferentialIntegrityCheck,

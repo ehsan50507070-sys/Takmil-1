@@ -6,7 +6,7 @@ import type { RoleId } from '../../types/domain';
 import { useSchoolData } from '../data/DataContext';
 import { useRouter } from '../router/RouterContext';
 import { useToast } from '../ui/ToastContext';
-import { TRAINING_SANDBOX_ROLE_OPTIONS } from './trainingSandboxSeed';
+import { TRAINING_SANDBOX_ROLE_OPTIONS } from './trainingSandboxConstants';
 
 export const TrainingSandboxBanner: React.FC = () => {
   const {

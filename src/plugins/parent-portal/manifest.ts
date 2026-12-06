@@ -1,6 +1,10 @@
 // Non-Destructive Plugin Manifest: Parent Portal (Phase 4)
+import { lazy } from 'react';
 import type { PluginManifest } from '../../core/plugins/types';
-import { ParentPortalPage } from './ParentPortalPage';
+
+const ParentPortalPage = lazy(() =>
+  import('./ParentPortalPage').then((m) => ({ default: m.ParentPortalPage }))
+);
 
 export const parentPortalManifest: PluginManifest = {
   id: 'parent-portal',

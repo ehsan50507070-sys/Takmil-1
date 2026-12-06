@@ -1,6 +1,10 @@
+import { lazy } from 'react';
 import type { PluginManifest } from '../../core/plugins/types';
-import { GradebookPage } from './GradebookPage';
 import { GradebookWidget } from './GradebookWidget';
+
+const GradebookPage = lazy(() =>
+  import('./GradebookPage').then((m) => ({ default: m.GradebookPage }))
+);
 
 export const gradebookManifest: PluginManifest = {
   id: 'gradebook',

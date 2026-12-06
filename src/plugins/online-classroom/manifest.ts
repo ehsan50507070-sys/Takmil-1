@@ -1,6 +1,10 @@
+import { lazy } from 'react';
 import type { PluginManifest } from '../../core/plugins/types';
-import { OnlineClassroomPage } from './OnlineClassroomPage';
 import { OnlineClassroomWidget } from './OnlineClassroomWidget';
+
+const OnlineClassroomPage = lazy(() =>
+  import('./OnlineClassroomPage').then((m) => ({ default: m.OnlineClassroomPage }))
+);
 
 export const onlineClassroomManifest: PluginManifest = {
   id: 'online-classroom',

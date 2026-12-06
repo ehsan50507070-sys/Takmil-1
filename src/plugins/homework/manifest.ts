@@ -1,6 +1,10 @@
+import { lazy } from 'react';
 import type { PluginManifest } from '../../core/plugins/types';
-import { HomeworkPage } from './HomeworkPage';
 import { HomeworkWidget } from './HomeworkWidget';
+
+const HomeworkPage = lazy(() =>
+  import('./HomeworkPage').then((m) => ({ default: m.HomeworkPage }))
+);
 
 export const homeworkManifest: PluginManifest = {
   id: 'homework',

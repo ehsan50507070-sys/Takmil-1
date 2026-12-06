@@ -1,6 +1,10 @@
 // Non-Destructive Plugin Manifest: Notification Templates Bank (Phase 4)
+import { lazy } from 'react';
 import type { PluginManifest } from '../../core/plugins/types';
-import { NotificationTemplatesPage } from './NotificationTemplatesPage';
+
+const NotificationTemplatesPage = lazy(() =>
+  import('./NotificationTemplatesPage').then((m) => ({ default: m.NotificationTemplatesPage }))
+);
 
 export const notificationTemplatesManifest: PluginManifest = {
   id: 'notification-templates',

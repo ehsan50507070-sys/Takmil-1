@@ -2517,7 +2517,62 @@ export type CollectionName =
   | 'public_portal_news'
   | 'public_portal_honors'
   | 'public_prereg_requests'
-  | 'office_letters';
+  | 'office_letters'
+  | 'admission_applicants'
+  | 'admission_grade_capacities';
+
+// ==================== Online Admissions & Enrollment Plugin ====================
+
+export type ApplicantStatus =
+  | 'pending_review'
+  | 'interview_scheduled'
+  | 'accepted'
+  | 'awaiting_tuition'
+  | 'enrolled'
+  | 'rejected';
+
+export type ApplicantDocumentKind = 'birth_certificate' | 'report_card' | 'photo';
+
+export interface ApplicantDocument {
+  id: string;
+  kind: ApplicantDocumentKind;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  dataUrl: string;
+  uploadedAtJalali: string;
+}
+
+export interface Applicant extends SoftDeleteVersionFields {
+  id: string;
+  schoolId: string;
+  fullName: string;
+  nationalId: string;
+  requestedGradeLevel: number; // 1..12
+  parentName: string;
+  parentMobile: string;
+  previousSchool: string;
+  previousGpa: number; // 0..20
+  documents: ApplicantDocument[];
+  registeredAtJalali: string;
+  interviewDateJalali?: string;
+  interviewNotes?: string;
+  status: ApplicantStatus;
+  enrolledStudentId?: string;
+  enrolledClassId?: string;
+  createdAtIso: string;
+  updatedAtIso: string;
+}
+
+export interface GradeCapacity extends SoftDeleteVersionFields {
+  id: string; // `${schoolId}:cap:grade-${gradeLevel}`
+  schoolId: string;
+  gradeLevel: number; // 1..12
+  gradeTitleFa: string;
+  totalCapacity: number;
+  notes?: string;
+  updatedAtIso: string;
+}
 
 export interface CollectionTypeMap {
   schools: School;
@@ -2611,6 +2666,8 @@ export interface CollectionTypeMap {
   public_portal_honors: PublicPortalHonor;
   public_prereg_requests: PublicPreRegRequest;
   office_letters: OfficeLetter;
+  admission_applicants: Applicant;
+  admission_grade_capacities: GradeCapacity;
 }
 
 export interface BackupPayload {
@@ -2710,5 +2767,7 @@ export interface BackupPayload {
     public_portal_honors?: PublicPortalHonor[];
     public_prereg_requests?: PublicPreRegRequest[];
     office_letters?: OfficeLetter[];
+    admission_applicants?: Applicant[];
+    admission_grade_capacities?: GradeCapacity[];
   };
 }

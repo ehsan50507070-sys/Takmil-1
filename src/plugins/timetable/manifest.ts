@@ -1,6 +1,10 @@
+import { lazy } from 'react';
 import type { PluginManifest } from '../../core/plugins/types';
-import { TimetablePage } from './TimetablePage';
 import { TimetableWidget } from './TimetableWidget';
+
+const TimetablePage = lazy(() =>
+  import('./TimetablePage').then((m) => ({ default: m.TimetablePage }))
+);
 
 export const timetableManifest: PluginManifest = {
   id: 'timetable',

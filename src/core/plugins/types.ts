@@ -59,6 +59,21 @@ export type PluginIconName =
   | 'Globe'
   | 'Mail';
 
+export type SidebarGroupId =
+  | 'teaching_class'
+  | 'assessment_exams'
+  | 'communication_interaction'
+  | 'discipline_counseling'
+  | 'admin_finance'
+  | 'system_sida';
+
+export interface SidebarGroupDefinition {
+  id: SidebarGroupId;
+  titleFa: string;
+  iconName: PluginIconName;
+  order: number;
+}
+
 export interface PluginManifest {
   id: string;
   nameFa: string;
@@ -68,6 +83,7 @@ export interface PluginManifest {
   phase: PluginPhase;
   category: PluginCategory;
   categoryLabelFa: string;
+  sidebarGroup?: SidebarGroupId;
   iconName: PluginIconName;
   isCore: boolean;
   defaultEnabled: boolean;

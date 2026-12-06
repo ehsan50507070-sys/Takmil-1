@@ -1,6 +1,10 @@
 // Non-Destructive Plugin Manifest: Class Group Chat (Phase 4)
+import { lazy } from 'react';
 import type { PluginManifest } from '../../core/plugins/types';
-import { ClassChatPage } from './ClassChatPage';
+
+const ClassChatPage = lazy(() =>
+  import('./ClassChatPage').then((m) => ({ default: m.ClassChatPage }))
+);
 
 export const classChatManifest: PluginManifest = {
   id: 'class-chat',

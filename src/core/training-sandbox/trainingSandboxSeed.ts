@@ -7,25 +7,12 @@ import {
   getPersianWeekdayFromJalali,
   getTodayJalali,
 } from '../../lib/jalali';
-import {
-  generatePhase9ASeedData,
-  PHASE9A_PLUGIN_IDS,
-} from '../../plugins/mock-exams/phase9ASeedData';
-import {
-  generatePhase9BSeedData,
-  PHASE9B_PLUGIN_IDS,
-} from '../../plugins/sida-analytics/phase9BSeedData';
-import {
-  generatePhase9CSeedData,
-  PHASE9C_PLUGIN_IDS,
-} from '../../services/phase9c/phase9cSeedData';
-import {
-  generatePhase9DSeedData,
-  PHASE9D_PLUGIN_IDS,
-} from '../../services/phase9d/phase9dSeedData';
+import { generatePhase9ASeedData } from '../../plugins/mock-exams/phase9ASeedData';
+import { generatePhase9BSeedData } from '../../plugins/sida-analytics/phase9BSeedData';
+import { generatePhase9CSeedData } from '../../services/phase9c/phase9cSeedData';
+import { generatePhase9DSeedData } from '../../services/phase9d/phase9dSeedData';
 import type {
   AcademicYear,
-  AuthSession,
   ClassRoom,
   DailyLogEntry,
   EducationalComplex,
@@ -33,7 +20,6 @@ import type {
   ManagedAdminAccount,
   PeriodNumber,
   PersianWeekdayIndex,
-  RoleId,
   ScheduleSlot,
   School,
   SchoolPluginState,
@@ -44,159 +30,52 @@ import type {
   Teacher,
 } from '../../types/domain';
 import { ensureStudentDualCredentials } from '../auth/authService';
-import { generatePhase2SeedData, PHASE2_PLUGIN_IDS } from '../data/phase2SeedData';
-import { generatePhase25SeedData, PHASE25_PLUGIN_IDS } from '../data/phase25SeedData';
-import { generatePhase3SeedData, PHASE3_PLUGIN_IDS } from '../data/phase3SeedData';
-import { generatePhase35SeedData, PHASE35_PLUGIN_IDS } from '../data/phase35SeedData';
-import { generatePhase4SeedData, PHASE4_PLUGIN_IDS } from '../data/phase4SeedData';
-import { generatePhase5SeedData, PHASE5_PLUGIN_IDS } from '../data/phase5SeedData';
-import { generatePhase6SeedData, PHASE6_PLUGIN_IDS } from '../data/phase6SeedData';
-import { generatePhase7SeedData, PHASE7_PLUGIN_IDS } from '../data/phase7SeedData';
+import { generatePhase2SeedData } from '../data/phase2SeedData';
+import { generatePhase25SeedData } from '../data/phase25SeedData';
+import { generatePhase3SeedData } from '../data/phase3SeedData';
+import { generatePhase35SeedData } from '../data/phase35SeedData';
+import { generatePhase4SeedData } from '../data/phase4SeedData';
+import { generatePhase5SeedData } from '../data/phase5SeedData';
+import { generatePhase6SeedData } from '../data/phase6SeedData';
+import { generatePhase7SeedData } from '../data/phase7SeedData';
+import { DEFAULT_ENABLED_PLUGIN_IDS, type SeedDataset } from '../data/seedConstants';
 import {
   generateStep3InitialAnnouncements,
   generateStep3InitialArchive,
-  PHASE55_PLUGIN_IDS,
-  type SeedDataset,
 } from '../data/seedData';
 import { hashPasswordSync } from '../security/cryptoService';
 import { createDefaultLoginBackgroundConfig } from '../super-admin/superAdminHelpers';
 import { buildValidIranianNationalId } from '../validation/validators';
 
-export const TRAINING_SANDBOX_COMPLEX_ID = 'training-sandbox-complex';
-export const TRAINING_SANDBOX_SCHOOL_ID = 'training-sandbox-school';
-export const TRAINING_SANDBOX_ACADEMIC_YEAR = '1404-1405';
-export const TRAINING_SANDBOX_SCHOOL_NAME = 'دبیرستان نمونه آموزشی (محیط تمرین)';
-export const TRAINING_SANDBOX_COMPLEX_NAME = 'مجموعه آموزشی تمرینی (ایزوله)';
+import {
+  TRAINING_SANDBOX_ACADEMIC_YEAR,
+  TRAINING_SANDBOX_COMPLEX_ID,
+  TRAINING_SANDBOX_COMPLEX_NAME,
+  TRAINING_SANDBOX_ROLE_OPTIONS,
+  TRAINING_SANDBOX_SCHOOL_ID,
+  TRAINING_SANDBOX_SCHOOL_NAME,
+  TRAINING_SANDBOX_SESSION_KEY,
+  TRAINING_SANDBOX_STORAGE_KEY,
+  buildTrainingSandboxSession,
+  loadTrainingSandboxSession,
+  saveTrainingSandboxSession,
+  type TrainingSandboxRoleOption,
+} from './trainingSandboxConstants';
 
-export const TRAINING_SANDBOX_STORAGE_KEY = 'golestan_training_sandbox_v1_dataset';
-export const TRAINING_SANDBOX_SESSION_KEY = 'golestan_training_sandbox_v1_session';
-
-export interface TrainingSandboxRoleOption {
-  role: RoleId;
-  labelFa: string;
-  shortDescFa: string;
-  userId: string;
-  username: string;
-  displayName: string;
-  linkedTeacherId?: string;
-  linkedStudentId?: string;
-}
-
-export const TRAINING_SANDBOX_ROLE_OPTIONS: readonly TrainingSandboxRoleOption[] = [
-  {
-    role: 'principal',
-    labelFa: 'مدیر مدرسه',
-    shortDescFa: 'مدیریت کامل مدرسه نمونه',
-    userId: 'train-user-principal',
-    username: 'train-principal',
-    displayName: 'دکتر فرهاد آموزگار (مدیر نمونه)',
-  },
-  {
-    role: 'deputy',
-    labelFa: 'معاون',
-    shortDescFa: 'انضباطی، حضور و برنامه',
-    userId: 'train-user-deputy',
-    username: 'train-deputy',
-    displayName: 'خانم نرگس رادمنش (معاون نمونه)',
-  },
-  {
-    role: 'teacher',
-    labelFa: 'معلم',
-    shortDescFa: 'کلاس، نمره، تکلیف و آزمون',
-    userId: 'train-user-teacher',
-    username: 'train-teacher',
-    displayName: 'استاد کیانوش بهاروند (معلم نمونه)',
-    linkedTeacherId: 'train-t-1',
-  },
-  {
-    role: 'counselor',
-    labelFa: 'مشاور',
-    shortDescFa: 'دفتر مشاوره محرمانه',
-    userId: 'train-user-counselor',
-    username: 'train-counselor',
-    displayName: 'دکتر مژگان صمیمی (مشاور نمونه)',
-  },
-  {
-    role: 'parent',
-    labelFa: 'ولی',
-    shortDescFa: 'پرتال اولیا، کارنامه و گفتگو',
-    userId: 'train-user-parent',
-    username: 'train-parent',
-    displayName: 'آقای حمیدرضا کاظمی (ولی آریا کاظمی)',
-    linkedStudentId: 'train-st-1',
-  },
-  {
-    role: 'student',
-    labelFa: 'دانش‌آموز',
-    shortDescFa: 'دروس من، آزمون و تکالیف',
-    userId: 'train-user-student',
-    username: 'train-student',
-    displayName: 'آریا کاظمی (دانش‌آموز نمونه)',
-    linkedStudentId: 'train-st-1',
-  },
-  {
-    role: 'super_admin',
-    labelFa: 'راهبر آموزشی',
-    shortDescFa: 'تنظیمات کلان در محیط تمرین',
-    userId: 'train-user-super-admin',
-    username: 'train-admin',
-    displayName: 'راهبر آموزشی (محیط تمرین)',
-  },
-] as const;
-
-export function buildTrainingSandboxSession(role: RoleId): AuthSession {
-  const opt =
-    TRAINING_SANDBOX_ROLE_OPTIONS.find((r) => r.role === role) ??
-    TRAINING_SANDBOX_ROLE_OPTIONS[0];
-  return {
-    userId: opt.userId,
-    username: opt.username,
-    displayName: opt.displayName,
-    role: opt.role,
-    schoolId: TRAINING_SANDBOX_SCHOOL_ID,
-    complexId: TRAINING_SANDBOX_COMPLEX_ID,
-    isComplexWide: opt.role === 'super_admin' || opt.role === 'complex_admin',
-    isSuperAdmin: opt.role === 'super_admin',
-    mustChangePassword: false,
-    linkedTeacherId: opt.linkedTeacherId,
-    linkedStudentId: opt.linkedStudentId,
-    loggedInAt: new Date().toISOString(),
-    isTrainingSandbox: true,
-  };
-}
-
-export function loadTrainingSandboxSession(): AuthSession | null {
-  try {
-    if (typeof window === 'undefined' || !window.sessionStorage) return null;
-    const raw = window.sessionStorage.getItem(TRAINING_SANDBOX_SESSION_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<AuthSession>;
-    if (
-      !parsed ||
-      parsed.isTrainingSandbox !== true ||
-      parsed.schoolId !== TRAINING_SANDBOX_SCHOOL_ID ||
-      typeof parsed.role !== 'string'
-    ) {
-      return null;
-    }
-    return buildTrainingSandboxSession(parsed.role as RoleId);
-  } catch {
-    return null;
-  }
-}
-
-export function saveTrainingSandboxSession(session: AuthSession | null): void {
-  try {
-    if (typeof window === 'undefined' || !window.sessionStorage) return;
-    if (!session || !session.isTrainingSandbox) {
-      window.sessionStorage.removeItem(TRAINING_SANDBOX_SESSION_KEY);
-      return;
-    }
-    window.sessionStorage.setItem(TRAINING_SANDBOX_SESSION_KEY, JSON.stringify(session));
-  } catch {
-    // ignore storage quota errors
-  }
-}
+export {
+  TRAINING_SANDBOX_ACADEMIC_YEAR,
+  TRAINING_SANDBOX_COMPLEX_ID,
+  TRAINING_SANDBOX_COMPLEX_NAME,
+  TRAINING_SANDBOX_ROLE_OPTIONS,
+  TRAINING_SANDBOX_SCHOOL_ID,
+  TRAINING_SANDBOX_SCHOOL_NAME,
+  TRAINING_SANDBOX_SESSION_KEY,
+  TRAINING_SANDBOX_STORAGE_KEY,
+  buildTrainingSandboxSession,
+  loadTrainingSandboxSession,
+  saveTrainingSandboxSession,
+  type TrainingSandboxRoleOption,
+};
 
 const FICTIONAL_STUDENTS: Array<{
   firstName: string;
@@ -218,25 +97,7 @@ const FICTIONAL_STUDENTS: Array<{
   { firstName: 'نیایش', lastName: 'فرهادی', parentName: 'کریم فرهادی', classIdx: 2 },
 ];
 
-const ALL_TRAINING_PLUGIN_IDS = [
-  'student-attendance',
-  'staff-attendance',
-  'substitution',
-  'daily-log',
-  ...PHASE2_PLUGIN_IDS,
-  ...PHASE25_PLUGIN_IDS,
-  ...PHASE3_PLUGIN_IDS,
-  ...PHASE35_PLUGIN_IDS,
-  ...PHASE4_PLUGIN_IDS,
-  ...PHASE5_PLUGIN_IDS,
-  ...PHASE55_PLUGIN_IDS,
-  ...PHASE6_PLUGIN_IDS,
-  ...PHASE7_PLUGIN_IDS,
-  ...PHASE9A_PLUGIN_IDS,
-  ...PHASE9B_PLUGIN_IDS,
-  ...PHASE9C_PLUGIN_IDS,
-  ...PHASE9D_PLUGIN_IDS,
-];
+const ALL_TRAINING_PLUGIN_IDS = [...DEFAULT_ENABLED_PLUGIN_IDS];
 
 /**
  * Generates a 100% isolated, purely fictional dataset for the Training Sandbox.
@@ -748,6 +609,8 @@ export function generateTrainingSandboxDataset(): SeedDataset {
     notification_read_receipts: [],
     recovery_snapshots: [],
     import_mapping_templates: [],
+    admission_applicants: [],
+    admission_grade_capacities: [],
   };
 
   // Enforce strict complexId isolation on every generated item

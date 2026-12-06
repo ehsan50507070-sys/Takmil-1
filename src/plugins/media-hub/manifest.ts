@@ -1,6 +1,10 @@
+import { lazy } from 'react';
 import type { PluginManifest } from '../../core/plugins/types';
-import { MediaHubPage } from './MediaHubPage';
 import { MediaHubWidget } from './MediaHubWidget';
+
+const MediaHubPage = lazy(() =>
+  import('./MediaHubPage').then((m) => ({ default: m.MediaHubPage }))
+);
 
 export const mediaHubManifest: PluginManifest = {
   id: 'media-hub',

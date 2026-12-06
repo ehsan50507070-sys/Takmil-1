@@ -13,7 +13,7 @@ import type {
   SecurityAuditLogEntry,
   SoftDeleteVersionFields,
 } from '../../types/domain';
-import type { SeedDataset } from '../data/seedData';
+import type { SeedDataset } from '../data/seedConstants';
 import { sha256Hex, sha256HexSync } from './cryptoService';
 import { toPersianDigits } from '../../lib/digits';
 import { getTodayJalali } from '../../lib/jalali';
@@ -84,6 +84,8 @@ export const COLLECTION_LABELS_FA: Partial<Record<CollectionName, string>> = {
   public_portal_honors: 'افتخارات و دستاوردهای عمومی',
   public_prereg_requests: 'درخواست‌های مشاوره و پیش‌ثبت‌نام',
   office_letters: 'نامه‌ها و بخشنامه‌های اتوماسیون اداری',
+  admission_applicants: 'پرونده متقاضیان ثبت‌نام و پذیرش',
+  admission_grade_capacities: 'ظرفیت پذیرش پایه‌های تحصیلی',
 };
 
 export function getCollectionLabelFa(collection: CollectionName): string {
