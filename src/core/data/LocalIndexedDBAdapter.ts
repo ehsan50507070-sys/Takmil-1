@@ -59,7 +59,7 @@ import { trainingSandboxRepository } from '../training-sandbox/TrainingSandboxRe
 import { loadTrainingSandboxSession } from '../training-sandbox/trainingSandboxConstants';
 
 const DB_NAME = 'smart_school_complex_db';
-const DB_VERSION = 20; // Additive bump: Online Admissions & Enrollment Plugin
+const DB_VERSION = 21; // Additive bump: Health Clinic & Student Medical Records Plugin
 const VAULT_META_STORE = 'vault_metadata';
 const IDB_TIMEOUT_MS = 3000;
 const LS_STORAGE_KEY = 'smart_school_complex_ls_v1';
@@ -161,6 +161,9 @@ export const ALL_COLLECTIONS: readonly CollectionName[] = [
   'office_letters',
   'admission_applicants',
   'admission_grade_capacities',
+  'student_health_profiles',
+  'health_screening_records',
+  'clinic_visit_records',
 ] as const;
 
 const PHASE2_COLLECTIONS: readonly CollectionName[] = [
@@ -247,6 +250,9 @@ const PHASE2_COLLECTIONS: readonly CollectionName[] = [
   'office_letters',
   'admission_applicants',
   'admission_grade_capacities',
+  'student_health_profiles',
+  'health_screening_records',
+  'clinic_visit_records',
 ] as const;
 
 function withTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
@@ -999,6 +1005,37 @@ async function hydrateMissingCollectionsAsync(
         admission_grade_capacities: needsAdmissionsCapacities
           ? admSeed.admission_grade_capacities
           : next.admission_grade_capacities,
+      };
+      mutated = true;
+    }
+
+    // Additive Health Clinic migration: lazy-hydrate realistic health profiles, screenings & clinic visits ONLY when empty
+    const needsHealthProfiles =
+      !Array.isArray(next.student_health_profiles) || next.student_health_profiles.length === 0;
+    const needsHealthScreenings =
+      !Array.isArray(next.health_screening_records) || next.health_screening_records.length === 0;
+    const needsClinicVisits =
+      !Array.isArray(next.clinic_visit_records) || next.clinic_visit_records.length === 0;
+    if (needsHealthProfiles || needsHealthScreenings || needsClinicVisits) {
+      const { generateHealthClinicSeedData } = await import(
+        '../../plugins/health-clinic/healthClinicSeedData'
+      );
+      const hcSeed = generateHealthClinicSeedData({
+        schools: next.schools,
+        students: next.students,
+        todayJalali: getTodayJalali(),
+      });
+      next = {
+        ...next,
+        student_health_profiles: needsHealthProfiles
+          ? hcSeed.student_health_profiles
+          : next.student_health_profiles,
+        health_screening_records: needsHealthScreenings
+          ? hcSeed.health_screening_records
+          : next.health_screening_records,
+        clinic_visit_records: needsClinicVisits
+          ? hcSeed.clinic_visit_records
+          : next.clinic_visit_records,
       };
       mutated = true;
     }
@@ -1957,6 +1994,15 @@ export class LocalIndexedDBAdapter implements IDataRepository {
         admission_grade_capacities: this.cache.admission_grade_capacities.filter(
           (x) => x.schoolId === schoolId
         ),
+        student_health_profiles: this.cache.student_health_profiles.filter(
+          (x) => x.schoolId === schoolId
+        ),
+        health_screening_records: this.cache.health_screening_records.filter(
+          (x) => x.schoolId === schoolId
+        ),
+        clinic_visit_records: this.cache.clinic_visit_records.filter(
+          (x) => x.schoolId === schoolId
+        ),
       },
     };
   }
@@ -2064,6 +2110,9 @@ export class LocalIndexedDBAdapter implements IDataRepository {
         office_letters: [...this.cache.office_letters],
         admission_applicants: [...this.cache.admission_applicants],
         admission_grade_capacities: [...this.cache.admission_grade_capacities],
+        student_health_profiles: [...this.cache.student_health_profiles],
+        health_screening_records: [...this.cache.health_screening_records],
+        clinic_visit_records: [...this.cache.clinic_visit_records],
       },
     };
   }
@@ -2168,6 +2217,9 @@ export class LocalIndexedDBAdapter implements IDataRepository {
         office_letters: [...(payload.data.office_letters ?? [])],
         admission_applicants: [...(payload.data.admission_applicants ?? [])],
         admission_grade_capacities: [...(payload.data.admission_grade_capacities ?? [])],
+        student_health_profiles: [...(payload.data.student_health_profiles ?? [])],
+        health_screening_records: [...(payload.data.health_screening_records ?? [])],
+        clinic_visit_records: [...(payload.data.clinic_visit_records ?? [])],
       };
       // Ensure restored pre-3.5 / pre-8A backups stay seamlessly upgraded
       this.cache.students = this.cache.students.map(ensureStudentDualCredentials);

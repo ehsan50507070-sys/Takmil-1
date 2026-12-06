@@ -765,7 +765,10 @@ export function authorizeMutation(
       collection === 'public_portal_honors' ||
       collection === 'public_prereg_requests' ||
       collection === 'admission_applicants' ||
-      collection === 'admission_grade_capacities'
+      collection === 'admission_grade_capacities' ||
+      collection === 'student_health_profiles' ||
+      collection === 'health_screening_records' ||
+      collection === 'clinic_visit_records'
     ) {
       return {
         allowed: false,
@@ -1971,6 +1974,24 @@ export function authorizeMutation(
         return {
           allowed: false,
           reasonFa: 'تنظیم و ویرایش ظرفیت پذیرش پایه‌ها صرفاً در اختیار مدیر کل، مدیر و معاون مدرسه است.',
+        };
+      }
+      return { allowed: true };
+    }
+
+    case 'student_health_profiles':
+    case 'health_screening_records':
+    case 'clinic_visit_records': {
+      if (
+        session.role !== 'complex_admin' &&
+        session.role !== 'principal' &&
+        session.role !== 'deputy' &&
+        session.role !== 'counselor'
+      ) {
+        return {
+          allowed: false,
+          reasonFa:
+            'ثبت و ویرایش پرونده سلامت، پایش رشد و مراجعات اتاق بهداشت صرفاً در اختیار مدیر، معاون و مشاور/مربی بهداشت مدرسه است.',
         };
       }
       return { allowed: true };

@@ -86,6 +86,9 @@ export const COLLECTION_LABELS_FA: Partial<Record<CollectionName, string>> = {
   office_letters: 'نامه‌ها و بخشنامه‌های اتوماسیون اداری',
   admission_applicants: 'پرونده متقاضیان ثبت‌نام و پذیرش',
   admission_grade_capacities: 'ظرفیت پذیرش پایه‌های تحصیلی',
+  student_health_profiles: 'پرونده سلامت دانش‌آموزان',
+  health_screening_records: 'پایش رشد و سنجش سالانه سلامت',
+  clinic_visit_records: 'دفترچه مراجعات اتاق بهداشت',
 };
 
 export function getCollectionLabelFa(collection: CollectionName): string {

@@ -9,8 +9,10 @@ import type {
   Applicant,
   ApplicantStatus,
   ClassRoom,
+  ClinicVisitRecord,
   GradeCapacity,
   GradebookEntry,
+  HealthScreeningRecord,
   JalaliAcademicMonth,
   ScheduleSlot,
   School,
@@ -18,6 +20,7 @@ import type {
   StaffElectronicProfile,
   Student,
   StudentElectronicProfile,
+  StudentHealthProfile,
   Teacher,
   EducationalComplex,
   SchoolGradeLevel,
@@ -186,6 +189,15 @@ export interface CoreDataSliceValue {
       initialParentPassword?: string;
     }
   >;
+  healthProfiles: StudentHealthProfile[];
+  healthScreenings: HealthScreeningRecord[];
+  clinicVisits: ClinicVisitRecord[];
+  upsertHealthProfile: (profile: StudentHealthProfile) => Promise<MutationResult>;
+  upsertHealthScreening: (record: HealthScreeningRecord) => Promise<MutationResult>;
+  deleteHealthScreening: (recordId: string) => Promise<MutationResult>;
+  upsertClinicVisit: (visit: ClinicVisitRecord) => Promise<MutationResult>;
+  markClinicVisitParentNotified: (visitId: string, notified: boolean) => Promise<MutationResult>;
+  deleteClinicVisit: (visitId: string) => Promise<MutationResult>;
 }
 
 const CoreDataContext = createContext<CoreDataSliceValue | null>(null);
@@ -2036,6 +2048,186 @@ export const CoreDataProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     ]
   );
 
+  // ==================== Health Clinic & Student Medical Records ====================
+  const healthProfiles = useMemo<StudentHealthProfile[]>(() => {
+    if (!session) return [];
+    const schoolProfiles = (dataset.student_health_profiles ?? []).filter(
+      (p) => p.schoolId === resolvedSchoolId
+    );
+    if (isParentOrStudent) {
+      return linkedStudent ? schoolProfiles.filter((p) => p.studentId === linkedStudent.id) : [];
+    }
+    if (session.role === 'teacher') {
+      const allowedStudentIds = new Set(students.map((s) => s.id));
+      return schoolProfiles.filter((p) => allowedStudentIds.has(p.studentId));
+    }
+    return schoolProfiles;
+  }, [dataset.student_health_profiles, resolvedSchoolId, session, isParentOrStudent, linkedStudent, students]);
+
+  const healthScreenings = useMemo<HealthScreeningRecord[]>(() => {
+    if (!session || isParentOrStudent || session.role === 'teacher') return [];
+    return (dataset.health_screening_records ?? [])
+      .filter((r) => r.schoolId === resolvedSchoolId)
+      .sort((a, b) => b.jalaliDate.localeCompare(a.jalaliDate) || b.createdAtIso.localeCompare(a.createdAtIso));
+  }, [dataset.health_screening_records, resolvedSchoolId, session, isParentOrStudent]);
+
+  const clinicVisits = useMemo<ClinicVisitRecord[]>(() => {
+    if (!session || isParentOrStudent || session.role === 'teacher') return [];
+    return (dataset.clinic_visit_records ?? [])
+      .filter((v) => v.schoolId === resolvedSchoolId)
+      .sort((a, b) => b.jalaliDate.localeCompare(a.jalaliDate) || b.visitTime.localeCompare(a.visitTime));
+  }, [dataset.clinic_visit_records, resolvedSchoolId, session, isParentOrStudent]);
+
+  const upsertHealthProfile = useCallback(
+    async (raw: StudentHealthProfile): Promise<MutationResult> => {
+      const sanitized: StudentHealthProfile = {
+        ...raw,
+        schoolId: raw.schoolId || resolvedSchoolId,
+        allergies: sanitizeText(raw.allergies, 400),
+        chronicConditions: sanitizeText(raw.chronicConditions, 400),
+        medications: sanitizeText(raw.medications, 400),
+        emergencyContactName: sanitizeText(raw.emergencyContactName, 120),
+        emergencyContactPhone: sanitizeText(raw.emergencyContactPhone, 24),
+        notes: raw.notes ? sanitizeText(raw.notes, 800) : undefined,
+        updatedAtJalali: raw.updatedAtJalali || getTodayJalali(),
+        updatedAtIso: new Date().toISOString(),
+      };
+      const decision = authorizeMutation(authGuardContext, 'student_health_profiles', 'write', {
+        schoolId: sanitized.schoolId,
+        record: sanitized,
+      });
+      if (!decision.allowed) return { ok: false, errorFa: decision.reasonFa };
+
+      setDataset((prev) => {
+        const list = [...(prev.student_health_profiles ?? [])];
+        const idx = list.findIndex(
+          (p) => p.id === sanitized.id || (p.schoolId === sanitized.schoolId && p.studentId === sanitized.studentId)
+        );
+        if (idx >= 0) list[idx] = sanitized;
+        else list.unshift(sanitized);
+        return { ...prev, student_health_profiles: list };
+      });
+      await sharedRepository.putItem('student_health_profiles', sanitized);
+      return { ok: true };
+    },
+    [authGuardContext, resolvedSchoolId, setDataset]
+  );
+
+  const upsertHealthScreening = useCallback(
+    async (raw: HealthScreeningRecord): Promise<MutationResult> => {
+      const sanitized: HealthScreeningRecord = {
+        ...raw,
+        schoolId: raw.schoolId || resolvedSchoolId,
+        academicYear: sanitizeText(raw.academicYear, 20),
+        notes: raw.notes ? sanitizeText(raw.notes, 600) : undefined,
+        updatedAtIso: new Date().toISOString(),
+      };
+      const decision = authorizeMutation(authGuardContext, 'health_screening_records', 'write', {
+        schoolId: sanitized.schoolId,
+        record: sanitized,
+      });
+      if (!decision.allowed) return { ok: false, errorFa: decision.reasonFa };
+
+      setDataset((prev) => {
+        const list = [...(prev.health_screening_records ?? [])];
+        const idx = list.findIndex((r) => r.id === sanitized.id);
+        if (idx >= 0) list[idx] = sanitized;
+        else list.unshift(sanitized);
+        return { ...prev, health_screening_records: list };
+      });
+      await sharedRepository.putItem('health_screening_records', sanitized);
+      return { ok: true };
+    },
+    [authGuardContext, resolvedSchoolId, setDataset]
+  );
+
+  const deleteHealthScreening = useCallback(
+    async (recordId: string): Promise<MutationResult> => {
+      const decision = authorizeMutation(authGuardContext, 'health_screening_records', 'delete', {
+        schoolId: resolvedSchoolId,
+      });
+      if (!decision.allowed) return { ok: false, errorFa: decision.reasonFa };
+
+      setDataset((prev) => ({
+        ...prev,
+        health_screening_records: (prev.health_screening_records ?? []).filter(
+          (r) => !(r.id === recordId && r.schoolId === resolvedSchoolId)
+        ),
+      }));
+      await sharedRepository.deleteItem('health_screening_records', resolvedSchoolId, recordId);
+      await refreshSoftDeletedItems();
+      return { ok: true };
+    },
+    [authGuardContext, resolvedSchoolId, setDataset, refreshSoftDeletedItems]
+  );
+
+  const upsertClinicVisit = useCallback(
+    async (raw: ClinicVisitRecord): Promise<MutationResult> => {
+      const sanitized: ClinicVisitRecord = {
+        ...raw,
+        schoolId: raw.schoolId || resolvedSchoolId,
+        reason: sanitizeText(raw.reason, 200),
+        actionTaken: sanitizeText(raw.actionTaken, 400),
+        description: raw.description ? sanitizeText(raw.description, 800) : undefined,
+        recordedByName: raw.recordedByName
+          ? sanitizeText(raw.recordedByName, 120)
+          : session?.displayName,
+        updatedAtIso: new Date().toISOString(),
+      };
+      const decision = authorizeMutation(authGuardContext, 'clinic_visit_records', 'write', {
+        schoolId: sanitized.schoolId,
+        record: sanitized,
+      });
+      if (!decision.allowed) return { ok: false, errorFa: decision.reasonFa };
+
+      setDataset((prev) => {
+        const list = [...(prev.clinic_visit_records ?? [])];
+        const idx = list.findIndex((v) => v.id === sanitized.id);
+        if (idx >= 0) list[idx] = sanitized;
+        else list.unshift(sanitized);
+        return { ...prev, clinic_visit_records: list };
+      });
+      await sharedRepository.putItem('clinic_visit_records', sanitized);
+      return { ok: true };
+    },
+    [authGuardContext, resolvedSchoolId, session?.displayName, setDataset]
+  );
+
+  const markClinicVisitParentNotified = useCallback(
+    async (visitId: string, notified: boolean): Promise<MutationResult> => {
+      const existing = (dataset.clinic_visit_records ?? []).find(
+        (v) => v.id === visitId && v.schoolId === resolvedSchoolId
+      );
+      if (!existing) return { ok: false, errorFa: 'رکورد مراجعه در دفترچه بهداشت یافت نشد.' };
+      return upsertClinicVisit({
+        ...existing,
+        parentNotified: notified,
+        parentNotifiedAtJalali: notified ? getTodayJalali() : undefined,
+      });
+    },
+    [dataset.clinic_visit_records, resolvedSchoolId, upsertClinicVisit]
+  );
+
+  const deleteClinicVisit = useCallback(
+    async (visitId: string): Promise<MutationResult> => {
+      const decision = authorizeMutation(authGuardContext, 'clinic_visit_records', 'delete', {
+        schoolId: resolvedSchoolId,
+      });
+      if (!decision.allowed) return { ok: false, errorFa: decision.reasonFa };
+
+      setDataset((prev) => ({
+        ...prev,
+        clinic_visit_records: (prev.clinic_visit_records ?? []).filter(
+          (v) => !(v.id === visitId && v.schoolId === resolvedSchoolId)
+        ),
+      }));
+      await sharedRepository.deleteItem('clinic_visit_records', resolvedSchoolId, visitId);
+      await refreshSoftDeletedItems();
+      return { ok: true };
+    },
+    [authGuardContext, resolvedSchoolId, setDataset, refreshSoftDeletedItems]
+  );
+
   const value = useMemo<CoreDataSliceValue>(
     () => ({
       allSchools,
@@ -2091,6 +2283,15 @@ export const CoreDataProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       deleteApplicant,
       upsertGradeCapacity,
       convertApplicantToStudent,
+      healthProfiles,
+      healthScreenings,
+      clinicVisits,
+      upsertHealthProfile,
+      upsertHealthScreening,
+      deleteHealthScreening,
+      upsertClinicVisit,
+      markClinicVisitParentNotified,
+      deleteClinicVisit,
     }),
     [
       allSchools,
@@ -2146,6 +2347,15 @@ export const CoreDataProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       deleteApplicant,
       upsertGradeCapacity,
       convertApplicantToStudent,
+      healthProfiles,
+      healthScreenings,
+      clinicVisits,
+      upsertHealthProfile,
+      upsertHealthScreening,
+      deleteHealthScreening,
+      upsertClinicVisit,
+      markClinicVisitParentNotified,
+      deleteClinicVisit,
     ]
   );
 

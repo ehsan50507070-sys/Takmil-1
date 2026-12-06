@@ -10,6 +10,7 @@ import type {
   ClassChatMessage,
   ClassChatRoomConfig,
   ClassRoom,
+  ClinicVisitRecord,
   CounselingClinicalNote,
   CounselingSession,
   CurriculumTopic,
@@ -33,6 +34,7 @@ import type {
   GradeCapacity,
   GradebookEntry,
   GradebookWeightConfig,
+  HealthScreeningRecord,
   HomeworkAssignment,
   HomeworkSubmission,
   ImportMappingTemplate,
@@ -80,6 +82,7 @@ import type {
   StudentAttendanceRecord,
   StudentElectronicProfile,
   StudentExitPass,
+  StudentHealthProfile,
   StudentReward,
   StudentTransferLog,
   SubstitutionRecord,
@@ -190,6 +193,9 @@ export interface SeedDataset {
   office_letters: OfficeLetter[];
   admission_applicants: Applicant[];
   admission_grade_capacities: GradeCapacity[];
+  student_health_profiles: StudentHealthProfile[];
+  health_screening_records: HealthScreeningRecord[];
+  clinic_visit_records: ClinicVisitRecord[];
 }
 
 export const PHASE2_PLUGIN_IDS = [
@@ -246,7 +252,12 @@ export const PHASE9C_PLUGIN_IDS = [
   'virtual-classes',
 ] as const;
 
-export const PHASE9D_PLUGIN_IDS = ['public-portal-cms', 'office-automation', 'admissions'] as const;
+export const PHASE9D_PLUGIN_IDS = [
+  'public-portal-cms',
+  'office-automation',
+  'admissions',
+  'health-clinic',
+] as const;
 
 export const ALL_PHASE_ADDON_PLUGIN_IDS = [
   ...PHASE2_PLUGIN_IDS,
@@ -380,5 +391,8 @@ export function createEmptySeedDataset(): SeedDataset {
     office_letters: [],
     admission_applicants: [],
     admission_grade_capacities: [],
+    student_health_profiles: [],
+    health_screening_records: [],
+    clinic_visit_records: [],
   };
 }

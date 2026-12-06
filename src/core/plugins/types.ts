@@ -55,6 +55,7 @@ export type PluginIconName =
   | 'Scale'
   | 'DoorOpen'
   | 'HeartHandshake'
+  | 'HeartPulse'
   | 'Radio'
   | 'Globe'
   | 'Mail';

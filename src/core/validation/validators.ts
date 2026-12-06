@@ -316,6 +316,9 @@ export function validateBackupPayload(raw: unknown): ValidationResult<BackupPayl
     'office_letters',
     'admission_applicants',
     'admission_grade_capacities',
+    'student_health_profiles',
+    'health_screening_records',
+    'clinic_visit_records',
   ] as const;
 
   const checkCollectionArray = (col: string, arr: unknown[]) => {

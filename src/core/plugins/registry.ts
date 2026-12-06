@@ -14,6 +14,7 @@ import { examsManagementManifest } from '../../plugins/exams-management/manifest
 import { financeManifest } from '../../plugins/finance/manifest';
 import { flippedVideoManifest } from '../../plugins/flipped-video/manifest';
 import { gradebookManifest } from '../../plugins/gradebook/manifest';
+import { healthClinicManifest } from '../../plugins/health-clinic/manifest';
 import { homeworkManifest } from '../../plugins/homework/manifest';
 import { mediaHubManifest } from '../../plugins/media-hub/manifest';
 import { mockExamsManifest } from '../../plugins/mock-exams/manifest';
@@ -412,6 +413,7 @@ const PHASE9D_ADDONS: PluginManifest[] = [
   publicPortalCmsManifest,
   officeAutomationManifest,
   admissionsManifest,
+  healthClinicManifest,
 ];
 
 // 6 logical sidebar groups for clean, distraction-free navigation
@@ -485,6 +487,7 @@ export const PLUGIN_SIDEBAR_GROUP_MAP: Readonly<Record<string, SidebarGroupId>> 
   discipline: 'discipline_counseling',
   'leave-exit': 'discipline_counseling',
   counseling: 'discipline_counseling',
+  'health-clinic': 'discipline_counseling',
   'daily-log': 'discipline_counseling',
 
   // ۵. اداری و مالی

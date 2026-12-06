@@ -611,6 +611,9 @@ export function generateTrainingSandboxDataset(): SeedDataset {
     import_mapping_templates: [],
     admission_applicants: [],
     admission_grade_capacities: [],
+    student_health_profiles: [],
+    health_screening_records: [],
+    clinic_visit_records: [],
   };
 
   // Enforce strict complexId isolation on every generated item

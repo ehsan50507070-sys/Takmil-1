@@ -23,7 +23,8 @@ import { useToast } from '../../core/ui/ToastContext';
 import { buildUtf8BomCsv, downloadTextFile } from '../../lib/csv';
 import { formatPersianPercent, toAsciiDigits, toPersianDigits } from '../../lib/digits';
 import { addDaysToJalali, formatJalaliDisplay } from '../../lib/jalali';
-import type { AttendanceStatus, PeriodNumber } from '../../types/domain';
+import type { AttendanceStatus, PeriodNumber, StudentHealthProfile } from '../../types/domain';
+import { MedicalAlertBadge } from '../health-clinic/MedicalAlertBadge';
 
 const ATTENDANCE_OPTIONS: AttendanceStatus[] = ['present', 'absent', 'late', 'excused'];
 
@@ -96,6 +97,7 @@ export const StudentAttendancePage: React.FC = () => {
     classes,
     students,
     studentAttendance,
+    healthProfiles,
     upsertStudentAttendance,
     searchFocusTarget,
     clearSearchFocusTarget,
@@ -160,6 +162,14 @@ export const StudentAttendancePage: React.FC = () => {
     }
     return map;
   }, [studentAttendance, selectedDate, effectiveClassId, selectedPeriod]);
+
+  const healthProfileByStudentId = useMemo(() => {
+    const map = new Map<string, StudentHealthProfile>();
+    for (const hp of healthProfiles) {
+      map.set(hp.studentId, hp);
+    }
+    return map;
+  }, [healthProfiles]);
 
   const summary = useMemo(() => {
     let present = 0;
@@ -676,8 +686,9 @@ export const StudentAttendancePage: React.FC = () => {
                           {toPersianDigits(absoluteIndex)}
                         </span>
                         <div className="min-w-0">
-                          <div className="text-sm sm:text-base font-semibold text-slate-900 dark:text-slate-100">
-                            {student.fullName}
+                          <div className="flex flex-wrap items-center gap-2 text-sm sm:text-base font-semibold text-slate-900 dark:text-slate-100">
+                            <span>{student.fullName}</span>
+                            <MedicalAlertBadge profile={healthProfileByStudentId.get(student.id)} />
                           </div>
                           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                             <span>کد ملی: {toPersianDigits(student.nationalId)}</span>

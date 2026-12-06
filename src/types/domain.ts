@@ -2519,7 +2519,10 @@ export type CollectionName =
   | 'public_prereg_requests'
   | 'office_letters'
   | 'admission_applicants'
-  | 'admission_grade_capacities';
+  | 'admission_grade_capacities'
+  | 'student_health_profiles'
+  | 'health_screening_records'
+  | 'clinic_visit_records';
 
 // ==================== Online Admissions & Enrollment Plugin ====================
 
@@ -2571,6 +2574,67 @@ export interface GradeCapacity extends SoftDeleteVersionFields {
   gradeTitleFa: string;
   totalCapacity: number;
   notes?: string;
+  updatedAtIso: string;
+}
+
+// ==================== Health Clinic & Student Medical Records Plugin ====================
+
+export type HealthAlertLevel = 'normal' | 'warning' | 'critical';
+
+export type BloodType = 'A+' | 'A-' | 'B+' | 'B-' | 'AB+' | 'AB-' | 'O+' | 'O-' | 'unknown';
+
+export type ScreeningCheckStatus = 'normal' | 'followup' | 'referred';
+
+export type BmiCategory = 'underweight' | 'normal' | 'overweight' | 'obese';
+
+export interface StudentHealthProfile extends SoftDeleteVersionFields {
+  id: string; // `${schoolId}:health:${studentId}`
+  schoolId: string;
+  studentId: string;
+  bloodType: BloodType;
+  allergies: string; // حساسیت‌های دارویی / غذایی
+  chronicConditions: string; // بیماری‌های زمینه‌ای (آسم، دیابت، صرع و...)
+  medications: string; // داروهای مصرفی منظم یا اضطراری
+  exemptFromHeavySports: boolean; // معافیت از ورزش سنگین
+  emergencyContactName: string;
+  emergencyContactPhone: string;
+  alertLevel: HealthAlertLevel;
+  notes?: string;
+  updatedAtJalali: string;
+  updatedAtIso: string;
+}
+
+export interface HealthScreeningRecord extends SoftDeleteVersionFields {
+  id: string;
+  schoolId: string;
+  studentId: string;
+  academicYear: string; // e.g. '1404-1405'
+  jalaliDate: string; // YYYY/MM/DD
+  heightCm: number;
+  weightKg: number;
+  bmi: number;
+  bmiStatus: BmiCategory;
+  visionStatus: ScreeningCheckStatus;
+  hearingStatus: ScreeningCheckStatus;
+  dentalStatus: ScreeningCheckStatus;
+  notes?: string;
+  createdAtIso: string;
+  updatedAtIso: string;
+}
+
+export interface ClinicVisitRecord extends SoftDeleteVersionFields {
+  id: string;
+  schoolId: string;
+  studentId: string;
+  jalaliDate: string; // YYYY/MM/DD
+  visitTime: string; // HH:MM
+  reason: string; // علت مراجعه (سردرد، آسیب ورزشی، تب و...)
+  actionTaken: string; // اقدام انجام‌شده در اتاق بهداشت
+  parentNotified: boolean;
+  parentNotifiedAtJalali?: string;
+  description?: string;
+  recordedByName?: string;
+  createdAtIso: string;
   updatedAtIso: string;
 }
 
@@ -2668,6 +2732,9 @@ export interface CollectionTypeMap {
   office_letters: OfficeLetter;
   admission_applicants: Applicant;
   admission_grade_capacities: GradeCapacity;
+  student_health_profiles: StudentHealthProfile;
+  health_screening_records: HealthScreeningRecord;
+  clinic_visit_records: ClinicVisitRecord;
 }
 
 export interface BackupPayload {
@@ -2769,5 +2836,8 @@ export interface BackupPayload {
     office_letters?: OfficeLetter[];
     admission_applicants?: Applicant[];
     admission_grade_capacities?: GradeCapacity[];
+    student_health_profiles?: StudentHealthProfile[];
+    health_screening_records?: HealthScreeningRecord[];
+    clinic_visit_records?: ClinicVisitRecord[];
   };
 }
