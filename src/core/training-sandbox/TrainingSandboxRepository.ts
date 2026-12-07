@@ -130,6 +130,7 @@ const SANDBOX_COLLECTIONS: readonly CollectionName[] = [
   'student_health_profiles',
   'health_screening_records',
   'clinic_visit_records',
+  'tuition_checks',
 ] as const;
 
 export class TrainingSandboxRepository implements IDataRepository {

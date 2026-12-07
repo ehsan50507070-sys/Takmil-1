@@ -1,4 +1,5 @@
-// Offline-First LocalIndexedDBAdapter with strict 3-second Promise.race timeout & automatic localStorage/memory fallback
+// Offline-First LocalIndexedDBAdapter — Optimized for 10,000–15,000+ Students
+// Features: O(1) ID Indexing, Chunked IDB Transactions, Dynamic Timeouts, Parallel Hydration & Smart localStorage Bypass
 import type {
   BackupPayload,
   CollectionName,
@@ -62,10 +63,17 @@ const DB_NAME = 'smart_school_complex_db';
 const DB_VERSION = 21; // Additive bump: Health Clinic & Student Medical Records Plugin
 const VAULT_META_STORE = 'vault_metadata';
 const IDB_TIMEOUT_MS = 3000;
+const IDB_HYDRATE_TIMEOUT_MS = 15000;
+const IDB_WRITE_CHUNK_SIZE = 1000;
+const HYDRATE_CONCURRENCY = 12;
 const LS_STORAGE_KEY = 'smart_school_complex_ls_v1';
 const LS_VAULT_META_KEY = 'golestan_data_vault_meta_v1';
 const SYNC_CHANNEL_NAME = 'golestan_school_live_sync_v1';
 const MAX_DAILY_ROLLING_SNAPSHOTS = 5;
+
+// Threshold above which localStorage mirroring is automatically skipped when IndexedDB is healthy
+const LS_MIRROR_MAX_STUDENTS = 400;
+const LS_MIRROR_MAX_HEAVY_ROWS = 2500;
 
 export const ALL_COLLECTIONS: readonly CollectionName[] = [
   'schools',
@@ -164,102 +172,26 @@ export const ALL_COLLECTIONS: readonly CollectionName[] = [
   'student_health_profiles',
   'health_screening_records',
   'clinic_visit_records',
+  'tuition_checks',
 ] as const;
 
-const PHASE2_COLLECTIONS: readonly CollectionName[] = [
-  'curriculum_topics',
-  'media_resources',
-  'chat_outbox',
-  'gradebook_entries',
-  'lesson_plans',
-  'gradebook_weights',
-  'grade_appeals',
-  'homework_assignments',
-  'homework_submissions',
-  'student_rewards',
-  'question_bank',
-  'class_chat_draft_queue',
-  'exam_question_basket',
-  'flipped_lessons',
-  'flipped_telemetry',
-  'flipped_questions',
-  'online_class_sessions',
-  'online_class_attendance',
-  'online_exams',
-  'online_exam_submissions',
-  'student_360_signals',
-  'parent_staff_messages',
-  'class_chat_rooms',
-  'class_chat_messages',
-  'appointment_slots',
-  'electronic_forms',
-  'electronic_form_responses',
-  'notification_templates',
-  'sida_grade_audit_logs',
-  'in_person_exam_halls',
-  'in_person_exam_sessions',
-  'exam_seating_charts',
-  'student_profiles',
-  'staff_profiles',
-  'sida_speed_entry_ticks',
-  'user_appearance_prefs',
-  'school_branding_configs',
-  'finance_fee_plans',
-  'finance_student_ledgers',
-  'finance_payments',
-  'finance_expenses',
-  'remedial_plans',
-  'anonymous_surveys',
-  'survey_participation_receipts',
-  'survey_anonymous_responses',
-  'td_courses',
-  'td_progress',
-  'td_certificates',
-  'td_school_settings',
+const GLOBAL_ONLY_COLLECTIONS: ReadonlySet<CollectionName> = new Set<CollectionName>([
   'educational_complexes',
   'managed_admin_accounts',
   'role_governance_configs',
   'global_system_configs',
   'super_admin_audit_logs',
-  'academic_years',
-  'mock_exams',
-  'mock_exam_attempts',
-  'sida_appeal_windows',
-  'sida_remedial_groups',
-  'sida_class_balancing_drafts',
-  'sida_analytics_grades',
-  'security_audit_logs',
-  'smart_content_archive',
-  'school_announcements',
-  'student_transfer_logs',
-  'notification_read_receipts',
-  'recovery_snapshots',
-  'import_mapping_templates',
-  'discipline_records',
-  'discipline_pledges',
-  'student_exit_passes',
-  'staff_leave_requests',
-  'counseling_sessions',
-  'counseling_clinical_notes',
-  'virtual_class_sessions',
-  'virtual_class_attendance',
-  'public_portal_configs',
-  'public_portal_news',
-  'public_portal_honors',
-  'public_prereg_requests',
-  'office_letters',
-  'admission_applicants',
-  'admission_grade_capacities',
-  'student_health_profiles',
-  'health_screening_records',
-  'clinic_visit_records',
-] as const;
+]);
 
-function withTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
+function withTimeout<T>(
+  promise: Promise<T>,
+  label: string,
+  timeoutMs: number = IDB_TIMEOUT_MS
+): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
-      reject(new Error(`IDB timeout (${IDB_TIMEOUT_MS}ms): ${label}`));
-    }, IDB_TIMEOUT_MS);
+      reject(new Error(`IDB timeout (${timeoutMs}ms): ${label}`));
+    }, timeoutMs);
 
     promise
       .then((value) => {
@@ -273,19 +205,41 @@ function withTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
   });
 }
 
+function computeBatchTimeoutMs(itemCount: number): number {
+  return Math.max(IDB_TIMEOUT_MS, 5000 + Math.ceil(itemCount * 2));
+}
+
+function yieldToMain(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 function createEmptyStore(): SeedDataset {
   return createEmptySeedDataset();
 }
 
+function cloneDatasetShallow(source: SeedDataset): SeedDataset {
+  const next = createEmptyStore();
+  for (const col of ALL_COLLECTIONS) {
+    const list = source[col];
+    (next as unknown as Record<CollectionName, unknown[]>)[col] = Array.isArray(list)
+      ? [...list]
+      : [];
+  }
+  return next;
+}
+
 /**
- * Additive migration helper: if a user already has persisted data in localStorage or IndexedDB,
- * dynamically imports and seeds ONLY the missing phase stores without pulling seed chunks
- * into the initial JavaScript bundle.
+ * Additive migration helper: dynamically imports and seeds ONLY missing phase stores
+ * and tracks exact mutated collections so boot only persists changed stores.
  */
 async function hydrateMissingCollectionsAsync(
   data: SeedDataset
-): Promise<{ dataset: SeedDataset; mutated: boolean }> {
-  let mutated = false;
+): Promise<{ dataset: SeedDataset; mutated: boolean; mutatedCollections: Set<CollectionName> }> {
+  const mutatedCollections = new Set<CollectionName>();
+  const markMutated = (...cols: CollectionName[]) => {
+    for (const c of cols) mutatedCollections.add(c);
+  };
+
   const needsPhase2Data =
     data.curriculum_topics.length === 0 &&
     data.gradebook_entries.length === 0 &&
@@ -313,20 +267,34 @@ async function hydrateMissingCollectionsAsync(
       chat_outbox: data.chat_outbox.length > 0 ? data.chat_outbox : p2.chat_outbox,
       gradebook_entries: p2.gradebook_entries,
       lesson_plans: data.lesson_plans.length > 0 ? data.lesson_plans : p2.lesson_plans,
-      gradebook_weights: data.gradebook_weights.length > 0 ? data.gradebook_weights : p2.gradebook_weights,
+      gradebook_weights:
+        data.gradebook_weights.length > 0 ? data.gradebook_weights : p2.gradebook_weights,
       grade_appeals: data.grade_appeals.length > 0 ? data.grade_appeals : p2.grade_appeals,
       homework_assignments: p2.homework_assignments,
       homework_submissions:
         data.homework_submissions.length > 0 ? data.homework_submissions : p2.homework_submissions,
-      student_rewards: data.student_rewards.length > 0 ? data.student_rewards : p2.student_rewards,
+      student_rewards:
+        data.student_rewards.length > 0 ? data.student_rewards : p2.student_rewards,
     };
-    mutated = true;
+    markMutated(
+      'curriculum_topics',
+      'media_resources',
+      'chat_outbox',
+      'gradebook_entries',
+      'lesson_plans',
+      'gradebook_weights',
+      'grade_appeals',
+      'homework_assignments',
+      'homework_submissions',
+      'student_rewards'
+    );
   }
 
-  // Ensure every school has all phase addon plugin states registered without overriding existing entries
+  // Ensure every school has all phase addon plugin states registered
   const existingStateKeys = new Set(next.school_plugin_states.map((s) => s.id));
   const missingStates = [...next.school_plugin_states];
   const nowIso = new Date().toISOString();
+  let pluginStatesChanged = false;
   for (const school of next.schools) {
     for (const pluginId of ALL_PHASE_ADDON_PLUGIN_IDS) {
       const key = `${school.id}:${pluginId}`;
@@ -341,15 +309,16 @@ async function hydrateMissingCollectionsAsync(
           updatedBy: 'سیستم (ارتقای افزونه‌های سامانه)',
         });
         existingStateKeys.add(key);
-        mutated = true;
+        pluginStatesChanged = true;
       }
     }
   }
-  if (mutated) {
+  if (pluginStatesChanged) {
     next = { ...next, school_plugin_states: missingStates };
+    markMutated('school_plugin_states');
   }
 
-  // Additive Phase 2.5 migration: seed 6 questions for school-1 ONLY when question_bank is empty
+  // Additive Phase 2.5 migration
   if (next.question_bank.length === 0 && next.schools.length > 0) {
     const activeDay = getNearestActiveWorkday(
       getTodayJalali(),
@@ -369,10 +338,10 @@ async function hydrateMissingCollectionsAsync(
       question_bank: p25.question_bank,
       homework_assignments: [...missingGameHw, ...next.homework_assignments],
     };
-    mutated = true;
+    markMutated('question_bank', 'homework_assignments');
   }
 
-  // Additive Phase 3 migration: seed 1 demo record per new plugin for school-1 ONLY when each respective store is empty
+  // Additive Phase 3 migration
   const needsFlippedSeed = next.flipped_lessons.length === 0;
   const needsOnlineClassSeed = next.online_class_sessions.length === 0;
   const needsOnlineExamSeed = next.online_exams.length === 0;
@@ -419,22 +388,33 @@ async function hydrateMissingCollectionsAsync(
           ? p3.student_360_signals
           : [...next.student_360_signals, ...newSignals],
     };
-    mutated = true;
+    markMutated(
+      'flipped_lessons',
+      'flipped_telemetry',
+      'flipped_questions',
+      'online_class_sessions',
+      'online_class_attendance',
+      'online_exams',
+      'online_exam_submissions',
+      'student_360_signals'
+    );
   }
 
-  // Additive Phase 3.5 migration (1): Non-destructively ensure every existing student has BOTH student & parent credentials
+  // Single-pass student credential upgrade (replaces duplicate O(N) passes over 15,000+ students)
   let studentsMigrated = false;
-  const migratedStudents = next.students.map((st) => {
+  const migratedStudents = new Array(next.students.length);
+  for (let i = 0; i < next.students.length; i++) {
+    const st = next.students[i];
     const upgraded = ensureStudentDualCredentials(st);
     if (upgraded !== st) studentsMigrated = true;
-    return upgraded;
-  });
+    migratedStudents[i] = upgraded;
+  }
   if (studentsMigrated) {
     next = { ...next, students: migratedStudents };
-    mutated = true;
+    markMutated('students');
   }
 
-  // Additive Phase 3.5 migration (2): Seed 2 realistic parent-staff chat conversations for school-1 ONLY when empty
+  // Additive Phase 3.5 migration
   if (next.parent_staff_messages.length === 0 && next.schools.length > 0) {
     const { generatePhase35SeedData } = await import('./phase35SeedData');
     const p35 = generatePhase35SeedData({
@@ -448,11 +428,11 @@ async function hydrateMissingCollectionsAsync(
         ...next,
         parent_staff_messages: p35.parent_staff_messages,
       };
-      mutated = true;
+      markMutated('parent_staff_messages');
     }
   }
 
-  // Additive Phase 4 migration: Seed demo items for school-1 ONLY when each respective new plugin store is empty
+  // Additive Phase 4 migration
   const needsClassChatSeed = next.class_chat_messages.length === 0;
   const needsApptSeed = next.appointment_slots.length === 0;
   const needsFormsSeed = next.electronic_forms.length === 0;
@@ -485,10 +465,17 @@ async function hydrateMissingCollectionsAsync(
         ? p4.notification_templates
         : next.notification_templates,
     };
-    mutated = true;
+    markMutated(
+      'class_chat_rooms',
+      'class_chat_messages',
+      'appointment_slots',
+      'electronic_forms',
+      'electronic_form_responses',
+      'notification_templates'
+    );
   }
 
-  // Additive Phase 5 migration: Seed demo items for school-1 ONLY when each respective new plugin store is empty
+  // Additive Phase 5 migration
   const needsHallsSeed = next.in_person_exam_halls.length === 0;
   const needsExamSessionsSeed = next.in_person_exam_sessions.length === 0;
   const needsSeatingSeed = next.exam_seating_charts.length === 0;
@@ -529,11 +516,19 @@ async function hydrateMissingCollectionsAsync(
       student_profiles: needsStudentProfilesSeed ? p5.student_profiles : next.student_profiles,
       staff_profiles: needsStaffProfilesSeed ? p5.staff_profiles : next.staff_profiles,
     };
-    mutated = true;
+    markMutated(
+      'grade_appeals',
+      'in_person_exam_halls',
+      'in_person_exam_sessions',
+      'exam_seating_charts',
+      'student_profiles',
+      'staff_profiles'
+    );
   }
 
-  // Additive Phase 6 migration: Seed Finance, Smart Analytics Remedial Plans & Anonymous Surveys ONLY when empty
-  const needsFinanceSeed = next.finance_fee_plans.length === 0 && next.finance_student_ledgers.length === 0;
+  // Additive Phase 6 migration
+  const needsFinanceSeed =
+    next.finance_fee_plans.length === 0 && next.finance_student_ledgers.length === 0;
   const needsRemedialSeed = next.remedial_plans.length === 0;
   const needsSurveysSeed = next.anonymous_surveys.length === 0;
   if ((needsFinanceSeed || needsRemedialSeed || needsSurveysSeed) && next.schools.length > 0) {
@@ -569,12 +564,20 @@ async function hydrateMissingCollectionsAsync(
           ? p6.survey_anonymous_responses
           : next.survey_anonymous_responses,
     };
-    mutated = true;
+    markMutated(
+      'finance_fee_plans',
+      'finance_student_ledgers',
+      'finance_payments',
+      'finance_expenses',
+      'remedial_plans',
+      'anonymous_surveys',
+      'survey_participation_receipts',
+      'survey_anonymous_responses'
+    );
   }
 
-  // Additive Phase 7 migration: Seed Teacher Development & 5-Tier Ranking ONLY when td_courses is empty
-  const needsTeacherDevSeed = next.td_courses.length === 0;
-  if (needsTeacherDevSeed && next.schools.length > 0) {
+  // Additive Phase 7 migration
+  if (next.td_courses.length === 0 && next.schools.length > 0) {
     const { generatePhase7SeedData } = await import('./phase7SeedData');
     const p7 = generatePhase7SeedData({
       schools: next.schools,
@@ -585,14 +588,15 @@ async function hydrateMissingCollectionsAsync(
       ...next,
       td_courses: p7.td_courses,
       td_progress: next.td_progress.length === 0 ? p7.td_progress : next.td_progress,
-      td_certificates: next.td_certificates.length === 0 ? p7.td_certificates : next.td_certificates,
+      td_certificates:
+        next.td_certificates.length === 0 ? p7.td_certificates : next.td_certificates,
       td_school_settings:
         next.td_school_settings.length === 0 ? p7.td_school_settings : next.td_school_settings,
     };
-    mutated = true;
+    markMutated('td_courses', 'td_progress', 'td_certificates', 'td_school_settings');
   }
 
-  // Additive Phase 8A migration: attach default complexId onto legacy schools & seed Super Admin governance stores ONLY when empty
+  // Additive Phase 8A migration
   let schoolsStamped = false;
   const stampedSchools = next.schools.map((school) => {
     if (!school.complexId || !school.gradeLevel || school.isActive === undefined) {
@@ -608,7 +612,7 @@ async function hydrateMissingCollectionsAsync(
   });
   if (schoolsStamped) {
     next = { ...next, schools: stampedSchools };
-    mutated = true;
+    markMutated('schools');
   }
 
   const needsComplexSeed = next.educational_complexes.length === 0;
@@ -622,7 +626,9 @@ async function hydrateMissingCollectionsAsync(
     const p8 = generatePhase8ASeedData({ schools: next.schools });
     next = {
       ...next,
-      educational_complexes: needsComplexSeed ? p8.educational_complexes : next.educational_complexes,
+      educational_complexes: needsComplexSeed
+        ? p8.educational_complexes
+        : next.educational_complexes,
       managed_admin_accounts: needsAdminAccountsSeed
         ? p8.managed_admin_accounts
         : next.managed_admin_accounts,
@@ -637,10 +643,16 @@ async function hydrateMissingCollectionsAsync(
           ? p8.super_admin_audit_logs
           : next.super_admin_audit_logs,
     };
-    mutated = true;
+    markMutated(
+      'educational_complexes',
+      'managed_admin_accounts',
+      'role_governance_configs',
+      'global_system_configs',
+      'super_admin_audit_logs'
+    );
   }
 
-  // Additive Phase 9A migration: seed Academic Years & Mock/Konkur Exams ONLY when empty
+  // Additive Phase 9A migration
   const needsAcademicYears = next.academic_years.length === 0;
   const needsMockExams = next.mock_exams.length === 0;
   if ((needsAcademicYears || needsMockExams) && next.schools.length > 0) {
@@ -659,19 +671,18 @@ async function hydrateMissingCollectionsAsync(
           ? p9.mock_exam_attempts
           : next.mock_exam_attempts,
     };
-    mutated = true;
+    markMutated('academic_years', 'mock_exams', 'mock_exam_attempts');
   }
 
-  // Normalize any legacy Phase 9A academic_years records with Phase 9B canonical fields
   if (next.academic_years.some((y) => !y.code || !y.status || !y.startDateJalali)) {
     next = {
       ...next,
       academic_years: next.academic_years.map(normalizeAcademicYear),
     };
-    mutated = true;
+    markMutated('academic_years');
   }
 
-  // Additive Phase 9B migration: seed Advanced SIDA Analytics collections ONLY when empty
+  // Additive Phase 9B migration
   const needsSidaAnalytics =
     (next.sida_analytics_grades.length === 0 || next.sida_appeal_windows.length === 0) &&
     next.schools.length > 0;
@@ -701,11 +712,25 @@ async function hydrateMissingCollectionsAsync(
           ? p9b.sida_analytics_grades
           : next.sida_analytics_grades,
     };
-    mutated = true;
+    markMutated(
+      'sida_appeal_windows',
+      'sida_remedial_groups',
+      'sida_class_balancing_drafts',
+      'sida_analytics_grades'
+    );
   }
 
-  // Non-destructive branding migration: replace legacy temporary school/complex names with official Golestan Rah-e Roshan names
-  const LEGACY_SCHOOL_NAME_MAP: Record<string, { name: string; subtitle: string; gradeLevel: 'elementary' | 'middle' | 'high'; letterheadTitle: string; signatureFooter: string }> = {
+  // Non-destructive branding migration
+  const LEGACY_SCHOOL_NAME_MAP: Record<
+    string,
+    {
+      name: string;
+      subtitle: string;
+      gradeLevel: 'elementary' | 'middle' | 'high';
+      letterheadTitle: string;
+      signatureFooter: string;
+    }
+  > = {
     'مدرسه شماره ۱ - واحد الف': {
       name: OFFICIAL_SCHOOL_NAMES.school1,
       subtitle: 'دوره ابتدایی (اول و دوم) · مجموعه مدارس گلستان راه روشن',
@@ -737,7 +762,7 @@ async function hydrateMissingCollectionsAsync(
         return mapped ? { ...s, ...mapped } : s;
       }),
     };
-    mutated = true;
+    markMutated('schools');
   }
 
   if (next.educational_complexes.some((c) => c.name === 'مجموعه آموزشی پیشفرض')) {
@@ -747,13 +772,12 @@ async function hydrateMissingCollectionsAsync(
         c.name === 'مجموعه آموزشی پیشفرض' ? { ...c, name: OFFICIAL_COMPLEX_NAME_FA } : c
       ),
     };
-    mutated = true;
+    markMutated('educational_complexes');
   }
 
-  // Non-destructive Layer-1 Security credential hashing migration (ensures ZERO plaintext passwords remain in storage)
+  // Layer-1 Security credential hashing migration (Admin & Teachers)
   let accountsMigrated = false;
   const migratedAdmins = next.managed_admin_accounts.map((acc) => {
-    // Migrate legacy default superadmin ('superadmin'/'super123') to official bootstrap ('09120000001'/'Admin@1404', mustChangePassword: true)
     if (acc.id === 'user-super-admin' && acc.username === 'superadmin') {
       accountsMigrated = true;
       const bootCred = hashPasswordSync('Admin@1404');
@@ -775,18 +799,7 @@ async function hydrateMissingCollectionsAsync(
 
   if (accountsMigrated) {
     next = { ...next, managed_admin_accounts: migratedAdmins };
-    mutated = true;
-  }
-
-  let secStudentsMigrated = false;
-  const secMigratedStudents = next.students.map((st) => {
-    const hashedSt = ensureStudentDualCredentials(st);
-    if (hashedSt !== st) secStudentsMigrated = true;
-    return hashedSt;
-  });
-  if (secStudentsMigrated) {
-    next = { ...next, students: secMigratedStudents };
-    mutated = true;
+    markMutated('managed_admin_accounts');
   }
 
   let teachersMigrated = false;
@@ -797,15 +810,11 @@ async function hydrateMissingCollectionsAsync(
   });
   if (teachersMigrated) {
     next = { ...next, teachers: migratedTeachers };
-    mutated = true;
+    markMutated('teachers');
   }
 
-  // Enforce exclusive super_admin governance on addons module in stored role_governance_configs
-  if (
-    next.role_governance_configs.some(
-      (cfg) => cfg.modulePermissions?.addons?.view === true
-    )
-  ) {
+  // Enforce exclusive super_admin governance on addons module
+  if (next.role_governance_configs.some((cfg) => cfg.modulePermissions?.addons?.view === true)) {
     next = {
       ...next,
       role_governance_configs: next.role_governance_configs.map((cfg) => ({
@@ -816,15 +825,14 @@ async function hydrateMissingCollectionsAsync(
         },
       })),
     };
-    mutated = true;
+    markMutated('role_governance_configs');
   }
 
   if (!Array.isArray(next.security_audit_logs)) {
     next = { ...next, security_audit_logs: [] };
-    mutated = true;
   }
 
-  // Additive Step 3 migration: hydrate smart_content_archive, school_announcements, transfer logs, notification receipts & recovery snapshots
+  // Additive Step 3 migration
   const needsStep3Archive =
     !Array.isArray(next.smart_content_archive) || next.smart_content_archive.length === 0;
   const needsStep3Announcements =
@@ -846,7 +854,7 @@ async function hydrateMissingCollectionsAsync(
         todayJalali,
       });
       next = { ...next, smart_content_archive: seededArchive };
-      if (seededArchive.length > 0) mutated = true;
+      if (seededArchive.length > 0) markMutated('smart_content_archive');
     }
     if (needsStep3Announcements) {
       const seededAnnouncements = generateStep3InitialAnnouncements({
@@ -855,37 +863,23 @@ async function hydrateMissingCollectionsAsync(
         todayJalali,
       });
       next = { ...next, school_announcements: seededAnnouncements };
-      if (seededAnnouncements.length > 0) mutated = true;
+      if (seededAnnouncements.length > 0) markMutated('school_announcements');
     }
   } else {
-    if (!Array.isArray(next.smart_content_archive)) {
-      next = { ...next, smart_content_archive: [] };
-      mutated = true;
-    }
-    if (!Array.isArray(next.school_announcements)) {
-      next = { ...next, school_announcements: [] };
-      mutated = true;
-    }
+    if (!Array.isArray(next.smart_content_archive)) next = { ...next, smart_content_archive: [] };
+    if (!Array.isArray(next.school_announcements)) next = { ...next, school_announcements: [] };
   }
 
-  if (!Array.isArray(next.student_transfer_logs)) {
-    next = { ...next, student_transfer_logs: [] };
-    mutated = true;
-  }
+  if (!Array.isArray(next.student_transfer_logs)) next = { ...next, student_transfer_logs: [] };
   if (!Array.isArray(next.notification_read_receipts)) {
     next = { ...next, notification_read_receipts: [] };
-    mutated = true;
   }
-  if (!Array.isArray(next.recovery_snapshots)) {
-    next = { ...next, recovery_snapshots: [] };
-    mutated = true;
-  }
+  if (!Array.isArray(next.recovery_snapshots)) next = { ...next, recovery_snapshots: [] };
   if (!Array.isArray(next.import_mapping_templates)) {
     next = { ...next, import_mapping_templates: [] };
-    mutated = true;
   }
 
-  // Additive Phase 9-C migration: ensure seeded counselor accounts exist for existing schools & hydrate 8 Phase 9-C stores when empty
+  // Additive Phase 9-C, 9-D, Admissions, Health Clinic & Sayad Checks migrations
   if (next.schools.length > 0) {
     const existingAccountIds = new Set(next.managed_admin_accounts.map((a) => a.id));
     const hasMissingCounselor = next.schools.some(
@@ -901,14 +895,18 @@ async function hydrateMissingCollectionsAsync(
           ...next,
           managed_admin_accounts: [...next.managed_admin_accounts, ...missingCounselors],
         };
-        mutated = true;
+        markMutated('managed_admin_accounts');
       }
     }
 
-    const needsP9CDiscipline = !Array.isArray(next.discipline_records) || next.discipline_records.length === 0;
-    const needsP9CExit = !Array.isArray(next.student_exit_passes) || next.student_exit_passes.length === 0;
-    const needsP9CCounseling = !Array.isArray(next.counseling_sessions) || next.counseling_sessions.length === 0;
-    const needsP9CVirtual = !Array.isArray(next.virtual_class_sessions) || next.virtual_class_sessions.length === 0;
+    const needsP9CDiscipline =
+      !Array.isArray(next.discipline_records) || next.discipline_records.length === 0;
+    const needsP9CExit =
+      !Array.isArray(next.student_exit_passes) || next.student_exit_passes.length === 0;
+    const needsP9CCounseling =
+      !Array.isArray(next.counseling_sessions) || next.counseling_sessions.length === 0;
+    const needsP9CVirtual =
+      !Array.isArray(next.virtual_class_sessions) || next.virtual_class_sessions.length === 0;
 
     if (needsP9CDiscipline || needsP9CExit || needsP9CCounseling || needsP9CVirtual) {
       const { generatePhase9CSeedData } = await import('../../services/phase9c/phase9cSeedData');
@@ -931,9 +929,12 @@ async function hydrateMissingCollectionsAsync(
           !Array.isArray(next.staff_leave_requests) || next.staff_leave_requests.length === 0
             ? p9c.staff_leave_requests
             : next.staff_leave_requests,
-        counseling_sessions: needsP9CCounseling ? p9c.counseling_sessions : next.counseling_sessions,
+        counseling_sessions: needsP9CCounseling
+          ? p9c.counseling_sessions
+          : next.counseling_sessions,
         counseling_clinical_notes:
-          !Array.isArray(next.counseling_clinical_notes) || next.counseling_clinical_notes.length === 0
+          !Array.isArray(next.counseling_clinical_notes) ||
+          next.counseling_clinical_notes.length === 0
             ? p9c.counseling_clinical_notes
             : next.counseling_clinical_notes,
         virtual_class_sessions: needsP9CVirtual
@@ -944,10 +945,18 @@ async function hydrateMissingCollectionsAsync(
             ? p9c.virtual_class_attendance
             : next.virtual_class_attendance,
       };
-      mutated = true;
+      markMutated(
+        'discipline_records',
+        'discipline_pledges',
+        'student_exit_passes',
+        'staff_leave_requests',
+        'counseling_sessions',
+        'counseling_clinical_notes',
+        'virtual_class_sessions',
+        'virtual_class_attendance'
+      );
     }
 
-    // Additive Phase 9-D migration: hydrate Public Portal & Internal Office Automation stores ONLY when empty
     const needsP9DPortal =
       !Array.isArray(next.public_portal_configs) || next.public_portal_configs.length === 0;
     const needsP9DNews =
@@ -979,10 +988,15 @@ async function hydrateMissingCollectionsAsync(
             : next.public_prereg_requests,
         office_letters: needsP9DOffice ? p9d.office_letters : next.office_letters,
       };
-      mutated = true;
+      markMutated(
+        'public_portal_configs',
+        'public_portal_news',
+        'public_portal_honors',
+        'public_prereg_requests',
+        'office_letters'
+      );
     }
 
-    // Additive Online Admissions migration: lazy-hydrate realistic applicants & grade capacities ONLY when empty
     const needsAdmissionsApplicants =
       !Array.isArray(next.admission_applicants) || next.admission_applicants.length === 0;
     const needsAdmissionsCapacities =
@@ -1006,10 +1020,9 @@ async function hydrateMissingCollectionsAsync(
           ? admSeed.admission_grade_capacities
           : next.admission_grade_capacities,
       };
-      mutated = true;
+      markMutated('admission_applicants', 'admission_grade_capacities');
     }
 
-    // Additive Health Clinic migration: lazy-hydrate realistic health profiles, screenings & clinic visits ONLY when empty
     const needsHealthProfiles =
       !Array.isArray(next.student_health_profiles) || next.student_health_profiles.length === 0;
     const needsHealthScreenings =
@@ -1037,11 +1050,28 @@ async function hydrateMissingCollectionsAsync(
           ? hcSeed.clinic_visit_records
           : next.clinic_visit_records,
       };
-      mutated = true;
+      markMutated('student_health_profiles', 'health_screening_records', 'clinic_visit_records');
+    }
+
+    const needsTuitionChecks =
+      !Array.isArray(next.tuition_checks) || next.tuition_checks.length === 0;
+    if (needsTuitionChecks) {
+      const { generateTuitionChecksSeedData } = await import(
+        '../../plugins/finance/tuitionCheckSeedData'
+      );
+      next = {
+        ...next,
+        tuition_checks: generateTuitionChecksSeedData({
+          schools: next.schools,
+          students: next.students,
+          todayJalali: getTodayJalali(),
+        }),
+      };
+      markMutated('tuition_checks');
     }
   }
 
-  return { dataset: next, mutated };
+  return { dataset: next, mutated: mutatedCollections.size > 0, mutatedCollections };
 }
 
 function readLocalStorageSnapshot(): SeedDataset | null {
@@ -1151,6 +1181,69 @@ export class LocalIndexedDBAdapter implements IDataRepository {
   private tabId = `tab-${Math.random().toString(36).slice(2, 10)}`;
   private broadcastChannel: BroadcastChannel | null = null;
 
+  // Performance scaling structures for 10,000–15,000+ students
+  private idIndex = new Map<CollectionName, Map<string, number>>();
+  private lsQuotaExceeded = false;
+  private lsFlushTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private getIdIndex(collection: CollectionName): Map<string, number> {
+    let map = this.idIndex.get(collection);
+    if (!map) {
+      map = new Map<string, number>();
+      const list = this.cache[collection] as Array<{ id: string }>;
+      for (let i = 0; i < list.length; i++) {
+        map.set(list[i].id, i);
+      }
+      this.idIndex.set(collection, map);
+    }
+    return map;
+  }
+
+  private invalidateIndex(collection?: CollectionName): void {
+    if (collection) {
+      this.idIndex.delete(collection);
+    } else {
+      this.idIndex.clear();
+    }
+  }
+
+  private isLargeDataset(): boolean {
+    return (
+      this.cache.students.length > LS_MIRROR_MAX_STUDENTS ||
+      this.cache.gradebook_entries.length > LS_MIRROR_MAX_HEAVY_ROWS ||
+      this.cache.student_attendance.length > LS_MIRROR_MAX_HEAVY_ROWS
+    );
+  }
+
+  private scheduleLocalStorageMirror(immediate = false): void {
+    // Bypass localStorage completely when IndexedDB is healthy and dataset is large
+    if (this.lsQuotaExceeded) return;
+    if (this.db && this.isLargeDataset()) return;
+
+    const flush = () => {
+      this.lsFlushTimer = null;
+      if (this.db && this.isLargeDataset()) return;
+      const ok = writeLocalStorageSnapshot(this.cache);
+      if (!ok) {
+        this.lsQuotaExceeded = true;
+      }
+    };
+
+    if (immediate) {
+      if (this.lsFlushTimer) {
+        clearTimeout(this.lsFlushTimer);
+        this.lsFlushTimer = null;
+      }
+      flush();
+      return;
+    }
+
+    if (this.lsFlushTimer) {
+      clearTimeout(this.lsFlushTimer);
+    }
+    this.lsFlushTimer = setTimeout(flush, 600);
+  }
+
   public setAuthContext(auth: AuthGuardContext | null): void {
     this.authContext = auth;
   }
@@ -1162,7 +1255,10 @@ export class LocalIndexedDBAdapter implements IDataRepository {
     };
   }
 
-  private emitChange(event: Omit<RepositoryChangeEvent, 'timestamp' | 'sourceTabId'>, broadcast = true): void {
+  private emitChange(
+    event: Omit<RepositoryChangeEvent, 'timestamp' | 'sourceTabId'>,
+    broadcast = true
+  ): void {
     const fullEvent: RepositoryChangeEvent = {
       ...event,
       timestamp: Date.now(),
@@ -1184,13 +1280,58 @@ export class LocalIndexedDBAdapter implements IDataRepository {
     }
   }
 
-  private handleExternalSync(incomingEvent?: RepositoryChangeEvent): void {
-    const refreshed = readLocalStorageSnapshot();
-    if (refreshed) {
-      this.cache = refreshed;
-      this.needsInitialSeed = false;
+  private async handleExternalSync(incomingEvent?: RepositoryChangeEvent): Promise<void> {
+    if (this.db) {
+      try {
+        const col = incomingEvent?.collection;
+        const isSingleColEvent =
+          col &&
+          incomingEvent &&
+          (incomingEvent.type === 'put' ||
+            incomingEvent.type === 'putMany' ||
+            incomingEvent.type === 'delete' ||
+            incomingEvent.type === 'restore_soft_delete' ||
+            incomingEvent.type === 'school_saved');
+
+        if (isSingleColEvent) {
+          const rows = await withTimeout(
+            this.idbGetAll(this.db, col),
+            `sync_${col}`,
+            IDB_HYDRATE_TIMEOUT_MS
+          );
+          (this.cache as unknown as Record<CollectionName, unknown[]>)[col] = rows;
+          this.invalidateIndex(col);
+        } else {
+          await this.hydrateAllFromIdbIntoCache(this.db);
+        }
+
+        if (this.db.objectStoreNames.contains(VAULT_META_STORE)) {
+          const storedVaultRows = await withTimeout(
+            this.idbGetVaultEntries(this.db),
+            'sync_vault'
+          );
+          this.applyVaultEntries(storedVaultRows);
+        }
+      } catch {
+        // Fallback to localStorage if IDB sync transiently fails
+        const refreshed = readLocalStorageSnapshot();
+        if (refreshed) {
+          this.cache = refreshed;
+          this.invalidateIndex();
+          this.needsInitialSeed = false;
+        }
+        this.vaultBundle = readLocalStorageVaultBundle();
+      }
+    } else {
+      const refreshed = readLocalStorageSnapshot();
+      if (refreshed) {
+        this.cache = refreshed;
+        this.invalidateIndex();
+        this.needsInitialSeed = false;
+      }
+      this.vaultBundle = readLocalStorageVaultBundle();
     }
-    this.vaultBundle = readLocalStorageVaultBundle();
+
     this.emitChange(
       {
         type: 'external_sync',
@@ -1207,7 +1348,6 @@ export class LocalIndexedDBAdapter implements IDataRepository {
     schoolId: string,
     record?: unknown
   ): void {
-    // Panic Mode (Read-Only Freeze) blocks all non-exempt writes/deletes in locked scope
     if (
       !PANIC_EXEMPT_COLLECTIONS.has(collection) &&
       isSchoolUnderPanicLock(this.vaultBundle.panicModeState, schoolId)
@@ -1228,7 +1368,6 @@ export class LocalIndexedDBAdapter implements IDataRepository {
   }
 
   constructor() {
-    // Lightweight synchronous boot from localStorage when present; empty DB seeds lazily in init()
     this.vaultBundle = readLocalStorageVaultBundle();
     const ls = readLocalStorageSnapshot();
     if (ls) {
@@ -1241,14 +1380,13 @@ export class LocalIndexedDBAdapter implements IDataRepository {
       this.needsInitialSeed = true;
     }
 
-    // Set up native cross-tab live sync (BroadcastChannel + storage event fallback)
     if (typeof window !== 'undefined') {
       if (typeof BroadcastChannel !== 'undefined') {
         try {
           this.broadcastChannel = new BroadcastChannel(SYNC_CHANNEL_NAME);
           this.broadcastChannel.onmessage = (msg: MessageEvent<RepositoryChangeEvent>) => {
             if (msg.data && msg.data.sourceTabId !== this.tabId) {
-              this.handleExternalSync(msg.data);
+              void this.handleExternalSync(msg.data);
             }
           };
         } catch {
@@ -1257,7 +1395,7 @@ export class LocalIndexedDBAdapter implements IDataRepository {
       }
       window.addEventListener('storage', (evt: StorageEvent) => {
         if ((evt.key === LS_STORAGE_KEY || evt.key === LS_VAULT_META_KEY) && evt.newValue) {
-          this.handleExternalSync();
+          void this.handleExternalSync();
         }
       });
     }
@@ -1277,26 +1415,84 @@ export class LocalIndexedDBAdapter implements IDataRepository {
     return this.initPromise;
   }
 
-  private async ensureCacheSeededOrUpgraded(): Promise<boolean> {
+  private async ensureCacheSeededOrUpgraded(): Promise<{
+    mutated: boolean;
+    mutatedCollections: Set<CollectionName>;
+  }> {
     if (this.needsInitialSeed || this.cache.schools.length === 0) {
       const { generateSeedDataset } = await import('./seedData');
       this.cache = generateSeedDataset();
+      this.invalidateIndex();
       this.needsInitialSeed = false;
-      return true;
+      return { mutated: true, mutatedCollections: new Set(ALL_COLLECTIONS) };
     }
-    const { dataset: upgraded, mutated } = await hydrateMissingCollectionsAsync(this.cache);
+    const { dataset: upgraded, mutated, mutatedCollections } =
+      await hydrateMissingCollectionsAsync(this.cache);
     if (mutated) {
       this.cache = upgraded;
+      for (const col of mutatedCollections) {
+        this.invalidateIndex(col);
+      }
     }
-    return mutated;
+    return { mutated, mutatedCollections };
+  }
+
+  private async hydrateAllFromIdbIntoCache(db: IDBDatabase): Promise<SeedDataset> {
+    const hydrated = createEmptyStore();
+    for (let i = 0; i < ALL_COLLECTIONS.length; i += HYDRATE_CONCURRENCY) {
+      const batch = ALL_COLLECTIONS.slice(i, i + HYDRATE_CONCURRENCY);
+      const results = await Promise.all(
+        batch.map(async (col) => {
+          const rows = await withTimeout(
+            this.idbGetAll(db, col),
+            `hydrate_${col}`,
+            IDB_HYDRATE_TIMEOUT_MS
+          );
+          return [col, rows] as const;
+        })
+      );
+      for (const [col, rows] of results) {
+        (hydrated as unknown as Record<CollectionName, unknown[]>)[col] = rows;
+      }
+    }
+    this.cache = hydrated;
+    this.invalidateIndex();
+    this.needsInitialSeed = false;
+    return hydrated;
+  }
+
+  private applyVaultEntries(storedVaultRows: Array<{ key: string; value: unknown }>): void {
+    if (storedVaultRows.length === 0) return;
+    const map = new Map(storedVaultRows.map((r) => [r.key, r.value]));
+    if (map.has('vaultMeta')) {
+      this.vaultBundle.vaultMeta = map.get('vaultMeta') as MigrationVaultMeta;
+    }
+    if (map.has('panicModeState')) {
+      this.vaultBundle.panicModeState = {
+        ...DEFAULT_PANIC_MODE_STATE,
+        ...(map.get('panicModeState') as PanicModeState),
+      };
+    }
+    if (map.has('preMigrationSnapshot')) {
+      this.vaultBundle.preMigrationSnapshot = map.get('preMigrationSnapshot') as string | null;
+    }
+    if (map.has('dailyRollingSnapshots')) {
+      const arr = map.get('dailyRollingSnapshots');
+      if (Array.isArray(arr)) {
+        this.vaultBundle.dailyRollingSnapshots = (arr as DailyRollingSnapshot[]).slice(
+          0,
+          MAX_DAILY_ROLLING_SNAPSHOTS
+        );
+      }
+    }
   }
 
   private async performInit(): Promise<StorageBackendMode> {
     if (typeof window === 'undefined' || typeof window.indexedDB === 'undefined') {
-      const changed = await this.ensureCacheSeededOrUpgraded();
+      const { mutated } = await this.ensureCacheSeededOrUpgraded();
       this.backendMode = writeLocalStorageSnapshot(this.cache) ? 'localstorage' : 'memory';
       this.initialized = true;
-      if (changed) {
+      if (mutated) {
         this.emitChange({ type: 'reset' }, false);
       }
       return this.backendMode;
@@ -1308,70 +1504,40 @@ export class LocalIndexedDBAdapter implements IDataRepository {
 
       const existingSchools = await withTimeout(
         this.idbGetAll<School>(db, 'schools'),
-        'read_schools'
+        'read_schools',
+        IDB_HYDRATE_TIMEOUT_MS
       );
 
       if (existingSchools.length > 0) {
-        // Hydrate cache from IndexedDB
-        const hydrated = createEmptyStore();
-        for (const col of ALL_COLLECTIONS) {
-          const rows = await withTimeout(this.idbGetAll(db, col), `hydrate_${col}`);
-          (hydrated as unknown as Record<CollectionName, unknown[]>)[col] = rows;
-        }
-        // Additive upgrade ONLY loads missing phase seed chunks when needed
-        const { dataset: upgraded, mutated } = await hydrateMissingCollectionsAsync(hydrated);
+        // Parallel batched hydration from IndexedDB
+        const hydrated = await this.hydrateAllFromIdbIntoCache(db);
+        const { dataset: upgraded, mutated, mutatedCollections } =
+          await hydrateMissingCollectionsAsync(hydrated);
         this.cache = upgraded;
         this.needsInitialSeed = false;
         if (mutated) {
-          for (const col of [
-            ...PHASE2_COLLECTIONS,
-            'schools' as const,
-            'school_plugin_states' as const,
-            'students' as const,
-          ]) {
+          for (const col of mutatedCollections) {
+            this.invalidateIndex(col);
             const rows = upgraded[col] as CollectionTypeMap[typeof col][];
             if (rows.length > 0) {
-              await withTimeout(this.idbPutItems(db, col, rows), `upgrade_${col}`);
+              await this.idbPutItemsChunked(db, col, rows, `upgrade_${col}`);
             }
           }
         }
-        writeLocalStorageSnapshot(this.cache);
+        this.scheduleLocalStorageMirror();
       } else {
-        // Empty IndexedDB — dynamically import seed data ONLY if localStorage also had no data
         await this.ensureCacheSeededOrUpgraded();
         await this.flushAllToIdb(db, this.cache);
-        writeLocalStorageSnapshot(this.cache);
+        this.scheduleLocalStorageMirror();
       }
 
-      // Hydrate vault metadata (schemaVersion, history, Panic Mode, snapshots) from IndexedDB
       if (db.objectStoreNames.contains(VAULT_META_STORE)) {
         const storedVaultRows = await withTimeout(
           this.idbGetVaultEntries(db),
           'read_vault_metadata'
         );
         if (storedVaultRows.length > 0) {
-          const map = new Map(storedVaultRows.map((r) => [r.key, r.value]));
-          if (map.has('vaultMeta')) {
-            this.vaultBundle.vaultMeta = map.get('vaultMeta') as MigrationVaultMeta;
-          }
-          if (map.has('panicModeState')) {
-            this.vaultBundle.panicModeState = {
-              ...DEFAULT_PANIC_MODE_STATE,
-              ...(map.get('panicModeState') as PanicModeState),
-            };
-          }
-          if (map.has('preMigrationSnapshot')) {
-            this.vaultBundle.preMigrationSnapshot = map.get('preMigrationSnapshot') as string | null;
-          }
-          if (map.has('dailyRollingSnapshots')) {
-            const arr = map.get('dailyRollingSnapshots');
-            if (Array.isArray(arr)) {
-              this.vaultBundle.dailyRollingSnapshots = (arr as DailyRollingSnapshot[]).slice(
-                0,
-                MAX_DAILY_ROLLING_SNAPSHOTS
-              );
-            }
-          }
+          this.applyVaultEntries(storedVaultRows);
           writeLocalStorageVaultBundle(this.vaultBundle);
         } else {
           await this.persistVaultBundleToIdb(db);
@@ -1383,7 +1549,6 @@ export class LocalIndexedDBAdapter implements IDataRepository {
       this.emitChange({ type: 'reset' }, false);
       return this.backendMode;
     } catch {
-      // Silent automatic fallback to localStorage / memory — NEVER hang!
       this.db = null;
       await this.ensureCacheSeededOrUpgraded();
       this.backendMode = writeLocalStorageSnapshot(this.cache) ? 'localstorage' : 'memory';
@@ -1399,7 +1564,6 @@ export class LocalIndexedDBAdapter implements IDataRepository {
 
       request.onupgradeneeded = () => {
         const db = request.result;
-        // Additive-only migration: NEVER drop or clear existing stores
         for (const col of ALL_COLLECTIONS) {
           if (!db.objectStoreNames.contains(col)) {
             const store = db.createObjectStore(col, { keyPath: 'id' });
@@ -1461,7 +1625,7 @@ export class LocalIndexedDBAdapter implements IDataRepository {
     });
   }
 
-  private idbPutItems<K extends CollectionName>(
+  private idbPutItemsSingleTx<K extends CollectionName>(
     db: IDBDatabase,
     storeName: K,
     items: CollectionTypeMap[K][]
@@ -1469,12 +1633,50 @@ export class LocalIndexedDBAdapter implements IDataRepository {
     return new Promise<void>((resolve, reject) => {
       const tx = db.transaction(storeName, 'readwrite');
       const store = tx.objectStore(storeName);
-      for (const item of items) {
-        store.put(item);
+      for (let i = 0; i < items.length; i++) {
+        store.put(items[i]);
       }
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error(`IDB put failed: ${storeName}`));
       tx.onabort = () => reject(new Error(`IDB put aborted: ${storeName}`));
+    });
+  }
+
+  private async idbPutItemsChunked<K extends CollectionName>(
+    db: IDBDatabase,
+    storeName: K,
+    items: CollectionTypeMap[K][],
+    label: string
+  ): Promise<void> {
+    if (items.length === 0) return;
+    if (items.length <= IDB_WRITE_CHUNK_SIZE) {
+      await withTimeout(
+        this.idbPutItemsSingleTx(db, storeName, items),
+        label,
+        computeBatchTimeoutMs(items.length)
+      );
+      return;
+    }
+
+    for (let offset = 0; offset < items.length; offset += IDB_WRITE_CHUNK_SIZE) {
+      const chunk = items.slice(offset, offset + IDB_WRITE_CHUNK_SIZE);
+      await withTimeout(
+        this.idbPutItemsSingleTx(db, storeName, chunk),
+        `${label}_chunk_${offset}`,
+        computeBatchTimeoutMs(chunk.length)
+      );
+      if (offset + IDB_WRITE_CHUNK_SIZE < items.length) {
+        await yieldToMain();
+      }
+    }
+  }
+
+  private idbClearStore(db: IDBDatabase, storeName: CollectionName): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(storeName, 'readwrite');
+      tx.objectStore(storeName).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error(`IDB clear failed: ${storeName}`));
     });
   }
 
@@ -1496,7 +1698,7 @@ export class LocalIndexedDBAdapter implements IDataRepository {
     for (const col of ALL_COLLECTIONS) {
       const rows = dataset[col] as CollectionTypeMap[typeof col][];
       if (rows.length > 0) {
-        await withTimeout(this.idbPutItems(db, col, rows), `seed_${col}`);
+        await this.idbPutItemsChunked(db, col, rows, `seed_${col}`);
       }
     }
   }
@@ -1505,14 +1707,17 @@ export class LocalIndexedDBAdapter implements IDataRepository {
     collection: K,
     items: CollectionTypeMap[K][]
   ): Promise<void> {
-    writeLocalStorageSnapshot(this.cache);
-    if (!this.db) return;
-    try {
-      await withTimeout(this.idbPutItems(this.db, collection, items), `put_${collection}`);
-    } catch {
-      this.db = null;
-      this.backendMode = 'localstorage';
+    if (this.db) {
+      try {
+        await this.idbPutItemsChunked(this.db, collection, items, `put_${collection}`);
+        this.scheduleLocalStorageMirror();
+        return;
+      } catch {
+        this.db = null;
+        this.backendMode = 'localstorage';
+      }
     }
+    this.scheduleLocalStorageMirror();
   }
 
   public async getAllSchools(): Promise<School[]> {
@@ -1523,10 +1728,11 @@ export class LocalIndexedDBAdapter implements IDataRepository {
 
   public async saveSchool(school: School): Promise<void> {
     this.assertWriteAllowed('schools', 'write', school.schoolId, school);
-    const idx = this.cache.schools.findIndex((s) => s.id === school.id);
+    const idxMap = this.getIdIndex('schools');
+    const idx = idxMap.get(school.id);
     const normalized = normalizeRecordDefaults(school).record;
     const versioned: School =
-      idx >= 0
+      idx !== undefined
         ? {
             ...normalized,
             recordVersion:
@@ -1536,9 +1742,10 @@ export class LocalIndexedDBAdapter implements IDataRepository {
               ) + 1,
           }
         : normalized;
-    if (idx >= 0) {
+    if (idx !== undefined) {
       this.cache.schools[idx] = versioned;
     } else {
+      idxMap.set(versioned.id, this.cache.schools.length);
       this.cache.schools.push(versioned);
     }
     await this.persistItemToIdb('schools', [versioned]);
@@ -1556,9 +1763,14 @@ export class LocalIndexedDBAdapter implements IDataRepository {
       }
     }
     const list = this.cache[collection] as CollectionTypeMap[K][];
-    return list
-      .filter((item) => item.schoolId === schoolId && !isRecordSoftDeleted(item))
-      .map((item) => normalizeRecordDefaults(item).record);
+    const out: CollectionTypeMap[K][] = [];
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i];
+      if (item.schoolId === schoolId && !isRecordSoftDeleted(item)) {
+        out.push(normalizeRecordDefaults(item).record);
+      }
+    }
+    return out;
   }
 
   public async appendSecurityAuditLog(entry: SecurityAuditLogEntry): Promise<void> {
@@ -1567,6 +1779,7 @@ export class LocalIndexedDBAdapter implements IDataRepository {
       this.cache.security_audit_logs
     );
     this.cache.security_audit_logs = [sealed, ...this.cache.security_audit_logs].slice(0, 1000);
+    this.invalidateIndex('security_audit_logs');
     await this.persistItemToIdb('security_audit_logs', [sealed]);
     this.emitChange({ type: 'put', collection: 'security_audit_logs', schoolId: sealed.schoolId });
   }
@@ -1589,12 +1802,15 @@ export class LocalIndexedDBAdapter implements IDataRepository {
             list.splice(i, 1);
           }
         }
+        this.invalidateIndex(collection);
       }
     }
-    const idx = list.findIndex((existing) => existing.id === item.id);
+
+    const idxMap = this.getIdIndex(collection);
+    const idx = idxMap.get(item.id);
     const normalized = normalizeRecordDefaults(item).record;
     const versioned =
-      idx >= 0
+      idx !== undefined
         ? ({
             ...normalized,
             recordVersion:
@@ -1605,11 +1821,13 @@ export class LocalIndexedDBAdapter implements IDataRepository {
           } as CollectionTypeMap[K])
         : normalized;
 
-    if (idx >= 0) {
+    if (idx !== undefined) {
       list[idx] = versioned;
     } else {
+      idxMap.set(versioned.id, list.length);
       list.push(versioned);
     }
+
     if (staleKeys.length > 0 && this.db) {
       try {
         await withTimeout(this.idbDeleteKeys(this.db, collection, staleKeys), `del_${collection}`);
@@ -1626,8 +1844,8 @@ export class LocalIndexedDBAdapter implements IDataRepository {
     items: CollectionTypeMap[K][]
   ): Promise<void> {
     if (items.length === 0) return;
-    for (const item of items) {
-      this.assertWriteAllowed(collection, 'write', item.schoolId, item);
+    for (let i = 0; i < items.length; i++) {
+      this.assertWriteAllowed(collection, 'write', items[i].schoolId, items[i]);
     }
     const list = this.cache[collection] as CollectionTypeMap[K][];
     const staleKeys: string[] = [];
@@ -1640,12 +1858,15 @@ export class LocalIndexedDBAdapter implements IDataRepository {
           list.splice(i, 1);
         }
       }
+      if (staleKeys.length > 0) this.invalidateIndex(collection);
     }
-    const indexById = new Map(list.map((existing, i) => [existing.id, i]));
-    const persistedItems: CollectionTypeMap[K][] = [];
-    for (const item of items) {
+
+    const idxMap = this.getIdIndex(collection);
+    const persistedItems: CollectionTypeMap[K][] = new Array(items.length);
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
       const normalized = normalizeRecordDefaults(item).record;
-      const idx = indexById.get(item.id);
+      const idx = idxMap.get(item.id);
       if (idx !== undefined) {
         const versioned = {
           ...normalized,
@@ -1656,11 +1877,11 @@ export class LocalIndexedDBAdapter implements IDataRepository {
             ) + 1,
         } as CollectionTypeMap[K];
         list[idx] = versioned;
-        persistedItems.push(versioned);
+        persistedItems[i] = versioned;
       } else {
-        indexById.set(normalized.id, list.length);
+        idxMap.set(normalized.id, list.length);
         list.push(normalized);
-        persistedItems.push(normalized);
+        persistedItems[i] = normalized;
       }
     }
     if (staleKeys.length > 0 && this.db) {
@@ -1674,11 +1895,6 @@ export class LocalIndexedDBAdapter implements IDataRepository {
     this.emitChange({ type: 'putMany', collection, schoolId: items[0]?.schoolId });
   }
 
-  /**
-   * Zero-Hard-Delete policy (Soft Delete):
-   * Never physically erases records from cache or IndexedDB; stamps deletedAtIso & deletedByUserId
-   * so records vanish from normal queries while remaining 100% recoverable in Recycle Bin.
-   */
   public async deleteItem<K extends CollectionName>(
     collection: K,
     schoolId: string,
@@ -1686,8 +1902,8 @@ export class LocalIndexedDBAdapter implements IDataRepository {
   ): Promise<void> {
     this.assertWriteAllowed(collection, 'delete', schoolId);
     const list = this.cache[collection] as CollectionTypeMap[K][];
-    const idx = list.findIndex((item) => item.id === id && item.schoolId === schoolId);
-    if (idx < 0) return;
+    const idx = this.getIdIndex(collection).get(id);
+    if (idx === undefined || list[idx]?.schoolId !== schoolId) return;
 
     const target = list[idx];
     const nowIso = new Date().toISOString();
@@ -1711,7 +1927,8 @@ export class LocalIndexedDBAdapter implements IDataRepository {
       const list = this.cache[col] as unknown as Array<
         Record<string, unknown> & SoftDeleteVersionFields & { id: string; schoolId: string }
       >;
-      for (const item of list) {
+      for (let i = 0; i < list.length; i++) {
+        const item = list[i];
         if (!isRecordSoftDeleted(item)) continue;
         if (schoolId && item.schoolId !== schoolId) continue;
         const deletedAtIso = item.deletedAtIso as string;
@@ -1749,10 +1966,14 @@ export class LocalIndexedDBAdapter implements IDataRepository {
   ): Promise<boolean> {
     this.assertWriteAllowed(collection, 'write', schoolId);
     const list = this.cache[collection] as CollectionTypeMap[K][];
-    const idx = list.findIndex(
-      (item) => item.id === id && item.schoolId === schoolId && isRecordSoftDeleted(item)
-    );
-    if (idx < 0) return false;
+    const idx = this.getIdIndex(collection).get(id);
+    if (
+      idx === undefined ||
+      list[idx]?.schoolId !== schoolId ||
+      !isRecordSoftDeleted(list[idx])
+    ) {
+      return false;
+    }
 
     const target = list[idx];
     const restored = {
@@ -1822,16 +2043,14 @@ export class LocalIndexedDBAdapter implements IDataRepository {
   }
 
   public async replaceEntireDataset(newDataset: SeedDataset): Promise<void> {
-    this.cache = structuredClone(newDataset);
-    writeLocalStorageSnapshot(this.cache);
+    this.cache = cloneDatasetShallow(newDataset);
+    this.invalidateIndex();
+    this.scheduleLocalStorageMirror(true);
     this.emitChange({ type: 'restore' });
     if (this.db) {
       try {
         for (const col of ALL_COLLECTIONS) {
-          await withTimeout(
-            this.clearAndWriteIdbStore(this.db, col, this.cache[col]),
-            `replace_${col}`
-          );
+          await this.clearAndWriteIdbStore(this.db, col, this.cache[col], `replace_${col}`);
         }
       } catch {
         this.db = null;
@@ -1846,9 +2065,14 @@ export class LocalIndexedDBAdapter implements IDataRepository {
     const counts = {} as Record<CollectionName, number>;
     for (const col of ALL_COLLECTIONS) {
       const list = this.cache[col];
-      counts[col] = list.filter(
-        (item) => item.schoolId === schoolId && !isRecordSoftDeleted(item)
-      ).length;
+      let count = 0;
+      for (let i = 0; i < list.length; i++) {
+        const item = list[i];
+        if (item.schoolId === schoolId && !isRecordSoftDeleted(item)) {
+          count++;
+        }
+      }
+      counts[col] = count;
     }
     return counts;
   }
@@ -1858,152 +2082,30 @@ export class LocalIndexedDBAdapter implements IDataRepository {
       const decision = authorizeBackupOperation(this.authContext, 'single_school', schoolId);
       if (!decision.allowed) throw new Error(decision.reasonFa ?? 'عدم دسترسی پشتیبان‌گیری.');
     }
-    // Always includes ALL Phase 1 + Phase 2 collections for this schoolId, including disabled/uninstalled plugin data
+
+    const data = createEmptyStore();
+    for (const col of ALL_COLLECTIONS) {
+      const dest = data as unknown as Record<CollectionName, unknown[]>;
+      if (GLOBAL_ONLY_COLLECTIONS.has(col)) {
+        dest[col] = [];
+      } else if (col === 'academic_years') {
+        dest[col] = [...this.cache.academic_years];
+      } else if (col === 'mock_exams') {
+        dest[col] = this.cache.mock_exams.filter(
+          (x) => x.schoolId === schoolId || x.scope === 'complex'
+        );
+      } else {
+        const list = (this.cache[col] ?? []) as Array<{ schoolId: string }>;
+        dest[col] = list.filter((x) => x.schoolId === schoolId);
+      }
+    }
+
     return {
       schemaVersion: DB_VERSION,
       exportedAt: new Date().toISOString(),
       scope: 'single_school',
       schoolId,
-      data: {
-        schools: this.cache.schools.filter((x) => x.schoolId === schoolId),
-        classes: this.cache.classes.filter((x) => x.schoolId === schoolId),
-        students: this.cache.students.filter((x) => x.schoolId === schoolId),
-        teachers: this.cache.teachers.filter((x) => x.schoolId === schoolId),
-        schedules: this.cache.schedules.filter((x) => x.schoolId === schoolId),
-        student_attendance: this.cache.student_attendance.filter((x) => x.schoolId === schoolId),
-        staff_attendance: this.cache.staff_attendance.filter((x) => x.schoolId === schoolId),
-        substitutions: this.cache.substitutions.filter((x) => x.schoolId === schoolId),
-        daily_logs: this.cache.daily_logs.filter((x) => x.schoolId === schoolId),
-        school_plugin_states: this.cache.school_plugin_states.filter((x) => x.schoolId === schoolId),
-        curriculum_topics: this.cache.curriculum_topics.filter((x) => x.schoolId === schoolId),
-        media_resources: this.cache.media_resources.filter((x) => x.schoolId === schoolId),
-        chat_outbox: this.cache.chat_outbox.filter((x) => x.schoolId === schoolId),
-        gradebook_entries: this.cache.gradebook_entries.filter((x) => x.schoolId === schoolId),
-        lesson_plans: this.cache.lesson_plans.filter((x) => x.schoolId === schoolId),
-        gradebook_weights: this.cache.gradebook_weights.filter((x) => x.schoolId === schoolId),
-        grade_appeals: this.cache.grade_appeals.filter((x) => x.schoolId === schoolId),
-        homework_assignments: this.cache.homework_assignments.filter((x) => x.schoolId === schoolId),
-        homework_submissions: this.cache.homework_submissions.filter((x) => x.schoolId === schoolId),
-        student_rewards: this.cache.student_rewards.filter((x) => x.schoolId === schoolId),
-        question_bank: this.cache.question_bank.filter((x) => x.schoolId === schoolId),
-        class_chat_draft_queue: this.cache.class_chat_draft_queue.filter((x) => x.schoolId === schoolId),
-        exam_question_basket: this.cache.exam_question_basket.filter((x) => x.schoolId === schoolId),
-        flipped_lessons: this.cache.flipped_lessons.filter((x) => x.schoolId === schoolId),
-        flipped_telemetry: this.cache.flipped_telemetry.filter((x) => x.schoolId === schoolId),
-        flipped_questions: this.cache.flipped_questions.filter((x) => x.schoolId === schoolId),
-        online_class_sessions: this.cache.online_class_sessions.filter((x) => x.schoolId === schoolId),
-        online_class_attendance: this.cache.online_class_attendance.filter((x) => x.schoolId === schoolId),
-        online_exams: this.cache.online_exams.filter((x) => x.schoolId === schoolId),
-        online_exam_submissions: this.cache.online_exam_submissions.filter((x) => x.schoolId === schoolId),
-        student_360_signals: this.cache.student_360_signals.filter((x) => x.schoolId === schoolId),
-        parent_staff_messages: this.cache.parent_staff_messages.filter((x) => x.schoolId === schoolId),
-        class_chat_rooms: this.cache.class_chat_rooms.filter((x) => x.schoolId === schoolId),
-        class_chat_messages: this.cache.class_chat_messages.filter((x) => x.schoolId === schoolId),
-        appointment_slots: this.cache.appointment_slots.filter((x) => x.schoolId === schoolId),
-        electronic_forms: this.cache.electronic_forms.filter((x) => x.schoolId === schoolId),
-        electronic_form_responses: this.cache.electronic_form_responses.filter((x) => x.schoolId === schoolId),
-        notification_templates: this.cache.notification_templates.filter((x) => x.schoolId === schoolId),
-        sida_grade_audit_logs: this.cache.sida_grade_audit_logs.filter((x) => x.schoolId === schoolId),
-        in_person_exam_halls: this.cache.in_person_exam_halls.filter((x) => x.schoolId === schoolId),
-        in_person_exam_sessions: this.cache.in_person_exam_sessions.filter((x) => x.schoolId === schoolId),
-        exam_seating_charts: this.cache.exam_seating_charts.filter((x) => x.schoolId === schoolId),
-        student_profiles: this.cache.student_profiles.filter((x) => x.schoolId === schoolId),
-        staff_profiles: this.cache.staff_profiles.filter((x) => x.schoolId === schoolId),
-        sida_speed_entry_ticks: this.cache.sida_speed_entry_ticks.filter((x) => x.schoolId === schoolId),
-        user_appearance_prefs: this.cache.user_appearance_prefs.filter((x) => x.schoolId === schoolId),
-        school_branding_configs: this.cache.school_branding_configs.filter((x) => x.schoolId === schoolId),
-        finance_fee_plans: this.cache.finance_fee_plans.filter((x) => x.schoolId === schoolId),
-        finance_student_ledgers: this.cache.finance_student_ledgers.filter((x) => x.schoolId === schoolId),
-        finance_payments: this.cache.finance_payments.filter((x) => x.schoolId === schoolId),
-        finance_expenses: this.cache.finance_expenses.filter((x) => x.schoolId === schoolId),
-        remedial_plans: this.cache.remedial_plans.filter((x) => x.schoolId === schoolId),
-        anonymous_surveys: this.cache.anonymous_surveys.filter((x) => x.schoolId === schoolId),
-        survey_participation_receipts: this.cache.survey_participation_receipts.filter((x) => x.schoolId === schoolId),
-        survey_anonymous_responses: this.cache.survey_anonymous_responses.filter((x) => x.schoolId === schoolId),
-        td_courses: this.cache.td_courses.filter((x) => x.schoolId === schoolId),
-        td_progress: this.cache.td_progress.filter((x) => x.schoolId === schoolId),
-        td_certificates: this.cache.td_certificates.filter((x) => x.schoolId === schoolId),
-        td_school_settings: this.cache.td_school_settings.filter((x) => x.schoolId === schoolId),
-        educational_complexes: [],
-        managed_admin_accounts: [],
-        role_governance_configs: [],
-        global_system_configs: [],
-        super_admin_audit_logs: [],
-        academic_years: [...this.cache.academic_years],
-        mock_exams: this.cache.mock_exams.filter(
-          (x) => x.schoolId === schoolId || x.scope === 'complex'
-        ),
-        mock_exam_attempts: this.cache.mock_exam_attempts.filter((x) => x.schoolId === schoolId),
-        sida_appeal_windows: this.cache.sida_appeal_windows.filter((x) => x.schoolId === schoolId),
-        sida_remedial_groups: this.cache.sida_remedial_groups.filter((x) => x.schoolId === schoolId),
-        sida_class_balancing_drafts: this.cache.sida_class_balancing_drafts.filter(
-          (x) => x.schoolId === schoolId
-        ),
-        sida_analytics_grades: this.cache.sida_analytics_grades.filter(
-          (x) => x.schoolId === schoolId
-        ),
-        security_audit_logs: this.cache.security_audit_logs.filter(
-          (x) => x.schoolId === schoolId
-        ),
-        smart_content_archive: this.cache.smart_content_archive.filter(
-          (x) => x.schoolId === schoolId
-        ),
-        school_announcements: this.cache.school_announcements.filter(
-          (x) => x.schoolId === schoolId
-        ),
-        student_transfer_logs: this.cache.student_transfer_logs.filter(
-          (x) => x.schoolId === schoolId
-        ),
-        notification_read_receipts: this.cache.notification_read_receipts.filter(
-          (x) => x.schoolId === schoolId
-        ),
-        recovery_snapshots: this.cache.recovery_snapshots.filter(
-          (x) => x.schoolId === schoolId
-        ),
-        import_mapping_templates: this.cache.import_mapping_templates.filter(
-          (x) => x.schoolId === schoolId
-        ),
-        discipline_records: this.cache.discipline_records.filter((x) => x.schoolId === schoolId),
-        discipline_pledges: this.cache.discipline_pledges.filter((x) => x.schoolId === schoolId),
-        student_exit_passes: this.cache.student_exit_passes.filter((x) => x.schoolId === schoolId),
-        staff_leave_requests: this.cache.staff_leave_requests.filter((x) => x.schoolId === schoolId),
-        counseling_sessions: this.cache.counseling_sessions.filter((x) => x.schoolId === schoolId),
-        counseling_clinical_notes: this.cache.counseling_clinical_notes.filter(
-          (x) => x.schoolId === schoolId
-        ),
-        virtual_class_sessions: this.cache.virtual_class_sessions.filter(
-          (x) => x.schoolId === schoolId
-        ),
-        virtual_class_attendance: this.cache.virtual_class_attendance.filter(
-          (x) => x.schoolId === schoolId
-        ),
-        public_portal_configs: this.cache.public_portal_configs.filter(
-          (x) => x.schoolId === schoolId
-        ),
-        public_portal_news: this.cache.public_portal_news.filter((x) => x.schoolId === schoolId),
-        public_portal_honors: this.cache.public_portal_honors.filter(
-          (x) => x.schoolId === schoolId
-        ),
-        public_prereg_requests: this.cache.public_prereg_requests.filter(
-          (x) => x.schoolId === schoolId
-        ),
-        office_letters: this.cache.office_letters.filter((x) => x.schoolId === schoolId),
-        admission_applicants: this.cache.admission_applicants.filter(
-          (x) => x.schoolId === schoolId
-        ),
-        admission_grade_capacities: this.cache.admission_grade_capacities.filter(
-          (x) => x.schoolId === schoolId
-        ),
-        student_health_profiles: this.cache.student_health_profiles.filter(
-          (x) => x.schoolId === schoolId
-        ),
-        health_screening_records: this.cache.health_screening_records.filter(
-          (x) => x.schoolId === schoolId
-        ),
-        clinic_visit_records: this.cache.clinic_visit_records.filter(
-          (x) => x.schoolId === schoolId
-        ),
-      },
+      data,
     };
   }
 
@@ -2016,104 +2118,7 @@ export class LocalIndexedDBAdapter implements IDataRepository {
       schemaVersion: DB_VERSION,
       exportedAt: new Date().toISOString(),
       scope: 'complex_wide',
-      data: {
-        schools: [...this.cache.schools],
-        classes: [...this.cache.classes],
-        students: [...this.cache.students],
-        teachers: [...this.cache.teachers],
-        schedules: [...this.cache.schedules],
-        student_attendance: [...this.cache.student_attendance],
-        staff_attendance: [...this.cache.staff_attendance],
-        substitutions: [...this.cache.substitutions],
-        daily_logs: [...this.cache.daily_logs],
-        school_plugin_states: [...this.cache.school_plugin_states],
-        curriculum_topics: [...this.cache.curriculum_topics],
-        media_resources: [...this.cache.media_resources],
-        chat_outbox: [...this.cache.chat_outbox],
-        gradebook_entries: [...this.cache.gradebook_entries],
-        lesson_plans: [...this.cache.lesson_plans],
-        gradebook_weights: [...this.cache.gradebook_weights],
-        grade_appeals: [...this.cache.grade_appeals],
-        homework_assignments: [...this.cache.homework_assignments],
-        homework_submissions: [...this.cache.homework_submissions],
-        student_rewards: [...this.cache.student_rewards],
-        question_bank: [...this.cache.question_bank],
-        class_chat_draft_queue: [...this.cache.class_chat_draft_queue],
-        exam_question_basket: [...this.cache.exam_question_basket],
-        flipped_lessons: [...this.cache.flipped_lessons],
-        flipped_telemetry: [...this.cache.flipped_telemetry],
-        flipped_questions: [...this.cache.flipped_questions],
-        online_class_sessions: [...this.cache.online_class_sessions],
-        online_class_attendance: [...this.cache.online_class_attendance],
-        online_exams: [...this.cache.online_exams],
-        online_exam_submissions: [...this.cache.online_exam_submissions],
-        student_360_signals: [...this.cache.student_360_signals],
-        parent_staff_messages: [...this.cache.parent_staff_messages],
-        class_chat_rooms: [...this.cache.class_chat_rooms],
-        class_chat_messages: [...this.cache.class_chat_messages],
-        appointment_slots: [...this.cache.appointment_slots],
-        electronic_forms: [...this.cache.electronic_forms],
-        electronic_form_responses: [...this.cache.electronic_form_responses],
-        notification_templates: [...this.cache.notification_templates],
-        sida_grade_audit_logs: [...this.cache.sida_grade_audit_logs],
-        in_person_exam_halls: [...this.cache.in_person_exam_halls],
-        in_person_exam_sessions: [...this.cache.in_person_exam_sessions],
-        exam_seating_charts: [...this.cache.exam_seating_charts],
-        student_profiles: [...this.cache.student_profiles],
-        staff_profiles: [...this.cache.staff_profiles],
-        sida_speed_entry_ticks: [...this.cache.sida_speed_entry_ticks],
-        user_appearance_prefs: [...this.cache.user_appearance_prefs],
-        school_branding_configs: [...this.cache.school_branding_configs],
-        finance_fee_plans: [...this.cache.finance_fee_plans],
-        finance_student_ledgers: [...this.cache.finance_student_ledgers],
-        finance_payments: [...this.cache.finance_payments],
-        finance_expenses: [...this.cache.finance_expenses],
-        remedial_plans: [...this.cache.remedial_plans],
-        anonymous_surveys: [...this.cache.anonymous_surveys],
-        survey_participation_receipts: [...this.cache.survey_participation_receipts],
-        survey_anonymous_responses: [...this.cache.survey_anonymous_responses],
-        td_courses: [...this.cache.td_courses],
-        td_progress: [...this.cache.td_progress],
-        td_certificates: [...this.cache.td_certificates],
-        td_school_settings: [...this.cache.td_school_settings],
-        educational_complexes: [...this.cache.educational_complexes],
-        managed_admin_accounts: [...this.cache.managed_admin_accounts],
-        role_governance_configs: [...this.cache.role_governance_configs],
-        global_system_configs: [...this.cache.global_system_configs],
-        super_admin_audit_logs: [...this.cache.super_admin_audit_logs],
-        academic_years: [...this.cache.academic_years],
-        mock_exams: [...this.cache.mock_exams],
-        mock_exam_attempts: [...this.cache.mock_exam_attempts],
-        sida_appeal_windows: [...this.cache.sida_appeal_windows],
-        sida_remedial_groups: [...this.cache.sida_remedial_groups],
-        sida_class_balancing_drafts: [...this.cache.sida_class_balancing_drafts],
-        sida_analytics_grades: [...this.cache.sida_analytics_grades],
-        security_audit_logs: [...this.cache.security_audit_logs],
-        smart_content_archive: [...this.cache.smart_content_archive],
-        school_announcements: [...this.cache.school_announcements],
-        student_transfer_logs: [...this.cache.student_transfer_logs],
-        notification_read_receipts: [...this.cache.notification_read_receipts],
-        recovery_snapshots: [...this.cache.recovery_snapshots],
-        import_mapping_templates: [...this.cache.import_mapping_templates],
-        discipline_records: [...this.cache.discipline_records],
-        discipline_pledges: [...this.cache.discipline_pledges],
-        student_exit_passes: [...this.cache.student_exit_passes],
-        staff_leave_requests: [...this.cache.staff_leave_requests],
-        counseling_sessions: [...this.cache.counseling_sessions],
-        counseling_clinical_notes: [...this.cache.counseling_clinical_notes],
-        virtual_class_sessions: [...this.cache.virtual_class_sessions],
-        virtual_class_attendance: [...this.cache.virtual_class_attendance],
-        public_portal_configs: [...this.cache.public_portal_configs],
-        public_portal_news: [...this.cache.public_portal_news],
-        public_portal_honors: [...this.cache.public_portal_honors],
-        public_prereg_requests: [...this.cache.public_prereg_requests],
-        office_letters: [...this.cache.office_letters],
-        admission_applicants: [...this.cache.admission_applicants],
-        admission_grade_capacities: [...this.cache.admission_grade_capacities],
-        student_health_profiles: [...this.cache.student_health_profiles],
-        health_screening_records: [...this.cache.health_screening_records],
-        clinic_visit_records: [...this.cache.clinic_visit_records],
-      },
+      data: cloneDatasetShallow(this.cache),
     };
   }
 
@@ -2123,107 +2128,15 @@ export class LocalIndexedDBAdapter implements IDataRepository {
       if (!decision.allowed) throw new Error(decision.reasonFa ?? 'عدم دسترسی بازیابی پشتیبان.');
     }
     if (payload.scope === 'complex_wide') {
-      this.cache = {
-        schools: [...(payload.data.schools ?? [])],
-        classes: [...(payload.data.classes ?? [])],
-        students: [...(payload.data.students ?? [])],
-        teachers: [...(payload.data.teachers ?? [])],
-        schedules: [...(payload.data.schedules ?? [])],
-        student_attendance: [...(payload.data.student_attendance ?? [])],
-        staff_attendance: [...(payload.data.staff_attendance ?? [])],
-        substitutions: [...(payload.data.substitutions ?? [])],
-        daily_logs: [...(payload.data.daily_logs ?? [])],
-        school_plugin_states: [...(payload.data.school_plugin_states ?? [])],
-        curriculum_topics: [...(payload.data.curriculum_topics ?? [])],
-        media_resources: [...(payload.data.media_resources ?? [])],
-        chat_outbox: [...(payload.data.chat_outbox ?? [])],
-        gradebook_entries: [...(payload.data.gradebook_entries ?? [])],
-        lesson_plans: [...(payload.data.lesson_plans ?? [])],
-        gradebook_weights: [...(payload.data.gradebook_weights ?? [])],
-        grade_appeals: [...(payload.data.grade_appeals ?? [])],
-        homework_assignments: [...(payload.data.homework_assignments ?? [])],
-        homework_submissions: [...(payload.data.homework_submissions ?? [])],
-        student_rewards: [...(payload.data.student_rewards ?? [])],
-        question_bank: [...(payload.data.question_bank ?? [])],
-        class_chat_draft_queue: [...(payload.data.class_chat_draft_queue ?? [])],
-        exam_question_basket: [...(payload.data.exam_question_basket ?? [])],
-        flipped_lessons: [...(payload.data.flipped_lessons ?? [])],
-        flipped_telemetry: [...(payload.data.flipped_telemetry ?? [])],
-        flipped_questions: [...(payload.data.flipped_questions ?? [])],
-        online_class_sessions: [...(payload.data.online_class_sessions ?? [])],
-        online_class_attendance: [...(payload.data.online_class_attendance ?? [])],
-        online_exams: [...(payload.data.online_exams ?? [])],
-        online_exam_submissions: [...(payload.data.online_exam_submissions ?? [])],
-        student_360_signals: [...(payload.data.student_360_signals ?? [])],
-        parent_staff_messages: [...(payload.data.parent_staff_messages ?? [])],
-        class_chat_rooms: [...(payload.data.class_chat_rooms ?? [])],
-        class_chat_messages: [...(payload.data.class_chat_messages ?? [])],
-        appointment_slots: [...(payload.data.appointment_slots ?? [])],
-        electronic_forms: [...(payload.data.electronic_forms ?? [])],
-        electronic_form_responses: [...(payload.data.electronic_form_responses ?? [])],
-        notification_templates: [...(payload.data.notification_templates ?? [])],
-        sida_grade_audit_logs: [...(payload.data.sida_grade_audit_logs ?? [])],
-        in_person_exam_halls: [...(payload.data.in_person_exam_halls ?? [])],
-        in_person_exam_sessions: [...(payload.data.in_person_exam_sessions ?? [])],
-        exam_seating_charts: [...(payload.data.exam_seating_charts ?? [])],
-        student_profiles: [...(payload.data.student_profiles ?? [])],
-        staff_profiles: [...(payload.data.staff_profiles ?? [])],
-        sida_speed_entry_ticks: [...(payload.data.sida_speed_entry_ticks ?? [])],
-        user_appearance_prefs: [...(payload.data.user_appearance_prefs ?? [])],
-        school_branding_configs: [...(payload.data.school_branding_configs ?? [])],
-        finance_fee_plans: [...(payload.data.finance_fee_plans ?? [])],
-        finance_student_ledgers: [...(payload.data.finance_student_ledgers ?? [])],
-        finance_payments: [...(payload.data.finance_payments ?? [])],
-        finance_expenses: [...(payload.data.finance_expenses ?? [])],
-        remedial_plans: [...(payload.data.remedial_plans ?? [])],
-        anonymous_surveys: [...(payload.data.anonymous_surveys ?? [])],
-        survey_participation_receipts: [...(payload.data.survey_participation_receipts ?? [])],
-        survey_anonymous_responses: [...(payload.data.survey_anonymous_responses ?? [])],
-        td_courses: [...(payload.data.td_courses ?? [])],
-        td_progress: [...(payload.data.td_progress ?? [])],
-        td_certificates: [...(payload.data.td_certificates ?? [])],
-        td_school_settings: [...(payload.data.td_school_settings ?? [])],
-        educational_complexes: [...(payload.data.educational_complexes ?? [])],
-        managed_admin_accounts: [...(payload.data.managed_admin_accounts ?? [])],
-        role_governance_configs: [...(payload.data.role_governance_configs ?? [])],
-        global_system_configs: [...(payload.data.global_system_configs ?? [])],
-        super_admin_audit_logs: [...(payload.data.super_admin_audit_logs ?? [])],
-        academic_years: [...(payload.data.academic_years ?? [])],
-        mock_exams: [...(payload.data.mock_exams ?? [])],
-        mock_exam_attempts: [...(payload.data.mock_exam_attempts ?? [])],
-        sida_appeal_windows: [...(payload.data.sida_appeal_windows ?? [])],
-        sida_remedial_groups: [...(payload.data.sida_remedial_groups ?? [])],
-        sida_class_balancing_drafts: [...(payload.data.sida_class_balancing_drafts ?? [])],
-        sida_analytics_grades: [...(payload.data.sida_analytics_grades ?? [])],
-        security_audit_logs: [...(payload.data.security_audit_logs ?? [])],
-        smart_content_archive: [...(payload.data.smart_content_archive ?? [])],
-        school_announcements: [...(payload.data.school_announcements ?? [])],
-        student_transfer_logs: [...(payload.data.student_transfer_logs ?? [])],
-        notification_read_receipts: [...(payload.data.notification_read_receipts ?? [])],
-        recovery_snapshots: [...(payload.data.recovery_snapshots ?? [])],
-        import_mapping_templates: [...(payload.data.import_mapping_templates ?? [])],
-        discipline_records: [...(payload.data.discipline_records ?? [])],
-        discipline_pledges: [...(payload.data.discipline_pledges ?? [])],
-        student_exit_passes: [...(payload.data.student_exit_passes ?? [])],
-        staff_leave_requests: [...(payload.data.staff_leave_requests ?? [])],
-        counseling_sessions: [...(payload.data.counseling_sessions ?? [])],
-        counseling_clinical_notes: [...(payload.data.counseling_clinical_notes ?? [])],
-        virtual_class_sessions: [...(payload.data.virtual_class_sessions ?? [])],
-        virtual_class_attendance: [...(payload.data.virtual_class_attendance ?? [])],
-        public_portal_configs: [...(payload.data.public_portal_configs ?? [])],
-        public_portal_news: [...(payload.data.public_portal_news ?? [])],
-        public_portal_honors: [...(payload.data.public_portal_honors ?? [])],
-        public_prereg_requests: [...(payload.data.public_prereg_requests ?? [])],
-        office_letters: [...(payload.data.office_letters ?? [])],
-        admission_applicants: [...(payload.data.admission_applicants ?? [])],
-        admission_grade_capacities: [...(payload.data.admission_grade_capacities ?? [])],
-        student_health_profiles: [...(payload.data.student_health_profiles ?? [])],
-        health_screening_records: [...(payload.data.health_screening_records ?? [])],
-        clinic_visit_records: [...(payload.data.clinic_visit_records ?? [])],
-      };
-      // Ensure restored pre-3.5 / pre-8A backups stay seamlessly upgraded
-      this.cache.students = this.cache.students.map(ensureStudentDualCredentials);
-      this.cache = (await hydrateMissingCollectionsAsync(this.cache)).dataset;
+      const restored = createEmptyStore();
+      for (const col of ALL_COLLECTIONS) {
+        const incoming = payload.data[col];
+        (restored as unknown as Record<CollectionName, unknown[]>)[col] = Array.isArray(incoming)
+          ? [...incoming]
+          : [];
+      }
+      this.cache = (await hydrateMissingCollectionsAsync(restored)).dataset;
+      this.invalidateIndex();
       this.needsInitialSeed = false;
     } else if (payload.schoolId) {
       const targetSchoolId = payload.schoolId;
@@ -2237,15 +2150,16 @@ export class LocalIndexedDBAdapter implements IDataRepository {
           ...incoming,
         ];
       }
+      this.invalidateIndex();
     }
 
-    writeLocalStorageSnapshot(this.cache);
+    this.scheduleLocalStorageMirror(true);
     this.emitChange({ type: 'restore', schoolId: payload.schoolId });
 
     if (this.db) {
       try {
         for (const col of ALL_COLLECTIONS) {
-          await withTimeout(this.clearAndWriteIdbStore(this.db, col, this.cache[col]), `restore_${col}`);
+          await this.clearAndWriteIdbStore(this.db, col, this.cache[col], `restore_${col}`);
         }
       } catch {
         this.db = null;
@@ -2254,33 +2168,30 @@ export class LocalIndexedDBAdapter implements IDataRepository {
     }
   }
 
-  private clearAndWriteIdbStore<K extends CollectionName>(
+  private async clearAndWriteIdbStore<K extends CollectionName>(
     db: IDBDatabase,
     storeName: K,
-    items: CollectionTypeMap[K][]
+    items: CollectionTypeMap[K][],
+    label: string
   ): Promise<void> {
-    return new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(storeName, 'readwrite');
-      const store = tx.objectStore(storeName);
-      store.clear();
-      for (const item of items) {
-        store.put(item);
-      }
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error ?? new Error(`IDB restore failed: ${storeName}`));
-    });
+    await withTimeout(this.idbClearStore(db, storeName), `${label}_clear`, IDB_HYDRATE_TIMEOUT_MS);
+    if (items.length > 0) {
+      await this.idbPutItemsChunked(db, storeName, items, label);
+    }
   }
 
   public async resetToSeed(): Promise<void> {
     const { generateSeedDataset } = await import('./seedData');
     this.cache = generateSeedDataset();
+    this.invalidateIndex();
     this.needsInitialSeed = false;
-    writeLocalStorageSnapshot(this.cache);
+    this.lsQuotaExceeded = false;
+    this.scheduleLocalStorageMirror(true);
     this.emitChange({ type: 'reset' });
     if (this.db) {
       try {
         for (const col of ALL_COLLECTIONS) {
-          await withTimeout(this.clearAndWriteIdbStore(this.db, col, this.cache[col]), `reset_${col}`);
+          await this.clearAndWriteIdbStore(this.db, col, this.cache[col], `reset_${col}`);
         }
       } catch {
         this.db = null;
@@ -2467,4 +2378,3 @@ class SwitchableRepositoryProxy implements IDataRepository {
 }
 
 export const sharedRepository = new SwitchableRepositoryProxy();
-

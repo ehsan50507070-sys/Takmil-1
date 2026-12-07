@@ -1,9 +1,13 @@
 // Deterministic Offline Smart Academic Analytics Engine (Zero External Dependencies)
 import { buildUtf8BomCsv } from '../../lib/csv';
 import { toPersianDigits } from '../../lib/digits';
+import { getTodayJalali, jalaliStringToDate, parseJalaliString } from '../../lib/jalali';
 import { formatSingleColumnMessengerReport } from '../../lib/messenger';
 import type {
   ClassRoom,
+  CounselingSession,
+  DailyLogEntry,
+  DisciplineRecord,
   FlippedVideoTelemetry,
   GradebookEntry,
   HomeworkAssignment,
@@ -105,6 +109,91 @@ export interface ComplexAnalyticsSchoolRow {
   activeRemedialCount: number;
 }
 
+export type RiskAlertLevel = 'red' | 'orange' | 'yellow';
+
+export interface RiskAlertLevelMeta {
+  level: RiskAlertLevel;
+  labelFa: string;
+  shortLabelFa: string;
+  priority: 3 | 2 | 1;
+  badgeClass: string;
+  surfaceClass: string;
+  accentTextClass: string;
+}
+
+export const RISK_ALERT_LEVEL_META: Record<RiskAlertLevel, RiskAlertLevelMeta> = {
+  red: {
+    level: 'red',
+    labelFa: 'هشدار قرمز (فوری)',
+    shortLabelFa: 'قرمز · فوری',
+    priority: 3,
+    badgeClass:
+      'bg-rose-50 dark:bg-rose-950/60 text-rose-800 dark:text-rose-200 border-rose-200 dark:border-rose-800',
+    surfaceClass: 'border-rose-200 dark:border-rose-800/80 bg-rose-50/40 dark:bg-rose-950/20',
+    accentTextClass: 'text-rose-700 dark:text-rose-400',
+  },
+  orange: {
+    level: 'orange',
+    labelFa: 'هشدار نارنجی (مداخله)',
+    shortLabelFa: 'نارنجی · مداخله',
+    priority: 2,
+    badgeClass:
+      'bg-orange-50 dark:bg-orange-950/60 text-orange-800 dark:text-orange-200 border-orange-200 dark:border-orange-800',
+    surfaceClass: 'border-orange-200 dark:border-orange-800/80 bg-orange-50/40 dark:bg-orange-950/20',
+    accentTextClass: 'text-orange-700 dark:text-orange-400',
+  },
+  yellow: {
+    level: 'yellow',
+    labelFa: 'هشدار زرد (پایش اولیه)',
+    shortLabelFa: 'زرد · پایش',
+    priority: 1,
+    badgeClass:
+      'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 border-amber-200 dark:border-amber-800',
+    surfaceClass: 'border-amber-200 dark:border-amber-800/80 bg-amber-50/40 dark:bg-amber-950/20',
+    accentTextClass: 'text-amber-700 dark:text-amber-400',
+  },
+};
+
+export interface StudentRiskSignals {
+  suddenGradeDrop: boolean;
+  maxGradeDropDelta: number;
+  droppedSubject?: string;
+  previousAvgScore?: number;
+  latestScore?: number;
+  recentAttendanceAlert: boolean;
+  recentAbsenceCount: number;
+  recentLateCount: number;
+  recentAbsentOrLateCount: number;
+  disciplineAlert: boolean;
+  disciplineInfractionCount: number;
+  criticalDisciplineCount: number;
+  dailyDisciplinaryLogsCount: number;
+  activeSignalCount: number;
+}
+
+export interface StudentRiskAlert {
+  id: string;
+  studentId: string;
+  studentName: string;
+  classId: string;
+  className: string;
+  parentName: string;
+  parentMobile: string;
+  riskLevel: RiskAlertLevel;
+  riskScore: number; // 0..100
+  signals: StudentRiskSignals;
+  reasonsFa: string[];
+  suggestedActionFa: string;
+  hasActiveCounselingReferral: boolean;
+}
+
+export interface RiskWatchlistSummary {
+  totalAtRisk: number;
+  redCount: number;
+  orangeCount: number;
+  yellowCount: number;
+}
+
 export interface SmartAnalyticsInput {
   students: Student[];
   classes: ClassRoom[];
@@ -118,6 +207,10 @@ export interface SmartAnalyticsInput {
   flippedTelemetry: FlippedVideoTelemetry[];
   studentRewards: StudentReward[];
   remedialPlans: RemedialPlanRecord[];
+  disciplineRecords?: DisciplineRecord[];
+  dailyLogs?: DailyLogEntry[];
+  counselingSessions?: CounselingSession[];
+  referenceJalaliDate?: string;
 }
 
 const MONTH_ORDER: JalaliAcademicMonth[] = [
@@ -172,6 +265,330 @@ export interface SmartAnalyticsReport {
   monthlyTrend: MonthlyProgressPoint[];
   teacherMetrics: TeacherConstructiveMetric[];
   remedialRecommendations: RemedialRecommendation[];
+  riskAlerts: StudentRiskAlert[];
+  riskSummary: RiskWatchlistSummary;
+}
+
+const MS_PER_DAY = 1000 * 60 * 60 * 24;
+
+function resolveAttendanceReferenceTimeMs(
+  attendance: StudentAttendanceRecord[],
+  explicitRefJalali?: string
+): number {
+  if (explicitRefJalali && parseJalaliString(explicitRefJalali)) {
+    return jalaliStringToDate(explicitRefJalali).getTime();
+  }
+  const todayMs = jalaliStringToDate(getTodayJalali()).getTime();
+  let latestRecordMs = 0;
+  for (const rec of attendance) {
+    if (!parseJalaliString(rec.jalaliDate)) continue;
+    const t = jalaliStringToDate(rec.jalaliDate).getTime();
+    if (t > latestRecordMs) latestRecordMs = t;
+  }
+  if (latestRecordMs > 0 && Math.abs(todayMs - latestRecordMs) > 60 * MS_PER_DAY) {
+    return latestRecordMs;
+  }
+  return todayMs;
+}
+
+/**
+ * Early-Warning Academic, Attendance (30-day), & Discipline Risk Detection Engine.
+ * Combines sudden grade drops (>2.5 pts vs student's previous average), repeated absence/lateness
+ * (>3 events in last 30 days), and multiple/critical discipline infractions into 3 alert tiers.
+ */
+export function computeStudentRiskAlerts(input: SmartAnalyticsInput): {
+  riskAlerts: StudentRiskAlert[];
+  riskSummary: RiskWatchlistSummary;
+} {
+  const activeStudents = input.students.filter((s) => s.active);
+  const classMap = new Map(input.classes.map((c) => [c.id, c]));
+  const refTimeMs = resolveAttendanceReferenceTimeMs(
+    input.studentAttendance,
+    input.referenceJalaliDate
+  );
+  const thirtyDaysStartMs = refTimeMs - 30 * MS_PER_DAY;
+
+  // 1. Group chronological gradebook scores per student & subject
+  const studentSubjMonthly = new Map<string, Map<string, Map<JalaliAcademicMonth, number[]>>>();
+  const studentOverallMonthly = new Map<string, Map<JalaliAcademicMonth, number[]>>();
+
+  for (const entry of input.gradebookEntries) {
+    const score = extractEntryScoreOutOf20(entry);
+    if (score === null) continue;
+
+    let subjMap = studentSubjMonthly.get(entry.studentId);
+    if (!subjMap) {
+      subjMap = new Map();
+      studentSubjMonthly.set(entry.studentId, subjMap);
+    }
+    let mMap = subjMap.get(entry.subject);
+    if (!mMap) {
+      mMap = new Map();
+      subjMap.set(entry.subject, mMap);
+    }
+    const vals = mMap.get(entry.jalaliMonth) ?? [];
+    vals.push(score);
+    mMap.set(entry.jalaliMonth, vals);
+
+    let overallMap = studentOverallMonthly.get(entry.studentId);
+    if (!overallMap) {
+      overallMap = new Map();
+      studentOverallMonthly.set(entry.studentId, overallMap);
+    }
+    const oVals = overallMap.get(entry.jalaliMonth) ?? [];
+    oVals.push(score);
+    overallMap.set(entry.jalaliMonth, oVals);
+  }
+
+  // 2. Count recent (30-day) absence & late records per student
+  const recentAbsenceMap = new Map<string, number>();
+  const recentLateMap = new Map<string, number>();
+
+  for (const rec of input.studentAttendance) {
+    if (rec.status !== 'absent' && rec.status !== 'late') continue;
+    if (!parseJalaliString(rec.jalaliDate)) continue;
+    const recTime = jalaliStringToDate(rec.jalaliDate).getTime();
+    if (recTime < thirtyDaysStartMs || recTime > refTimeMs + MS_PER_DAY) continue;
+
+    if (rec.status === 'absent') {
+      recentAbsenceMap.set(rec.studentId, (recentAbsenceMap.get(rec.studentId) ?? 0) + 1);
+    } else {
+      recentLateMap.set(rec.studentId, (recentLateMap.get(rec.studentId) ?? 0) + 1);
+    }
+  }
+
+  // 3. Aggregate discipline infractions & disciplinary daily logs per student
+  const disciplineCountMap = new Map<string, number>();
+  const criticalDisciplineMap = new Map<string, number>();
+  const dailyDisciplinaryMap = new Map<string, number>();
+
+  for (const rec of input.disciplineRecords ?? []) {
+    if (rec.kind !== 'infraction') continue;
+    disciplineCountMap.set(rec.studentId, (disciplineCountMap.get(rec.studentId) ?? 0) + 1);
+    if (rec.severity === 'critical') {
+      criticalDisciplineMap.set(rec.studentId, (criticalDisciplineMap.get(rec.studentId) ?? 0) + 1);
+    }
+  }
+
+  for (const log of input.dailyLogs ?? []) {
+    if (log.category !== 'disciplinary' || !log.studentId) continue;
+    dailyDisciplinaryMap.set(log.studentId, (dailyDisciplinaryMap.get(log.studentId) ?? 0) + 1);
+  }
+
+  // 4. Existing active counseling referrals per student
+  const activeReferralStudents = new Set<string>();
+  for (const sess of input.counselingSessions ?? []) {
+    if (sess.isReferral && (sess.status === 'requested' || sess.status === 'scheduled')) {
+      activeReferralStudents.add(sess.studentId);
+    }
+  }
+
+  const alerts: StudentRiskAlert[] = [];
+
+  for (const student of activeStudents) {
+    // Evaluate sudden grade drop (> 2.5 pts compared to student's previous average)
+    let maxDropDelta = 0;
+    let droppedSubject: string | undefined;
+    let previousAvgScore: number | undefined;
+    let latestScore: number | undefined;
+
+    const subjMap = studentSubjMonthly.get(student.id);
+    if (subjMap) {
+      for (const [subject, mMap] of subjMap.entries()) {
+        const months = MONTH_ORDER.filter((m) => mMap.has(m));
+        if (months.length < 2) continue;
+        const latestMonth = months[months.length - 1];
+        const prevMonths = months.slice(0, -1);
+        const latestVals = mMap.get(latestMonth) ?? [];
+        const prevVals = prevMonths.flatMap((m) => mMap.get(m) ?? []);
+        if (latestVals.length === 0 || prevVals.length === 0) continue;
+
+        const latestAvg = latestVals.reduce((a, b) => a + b, 0) / latestVals.length;
+        const prevAvg = prevVals.reduce((a, b) => a + b, 0) / prevVals.length;
+        const drop = Number((prevAvg - latestAvg).toFixed(2));
+        if (drop > maxDropDelta) {
+          maxDropDelta = drop;
+          droppedSubject = subject;
+          previousAvgScore = Number(prevAvg.toFixed(1));
+          latestScore = Number(latestAvg.toFixed(1));
+        }
+      }
+    }
+
+    // Fallback check on overall monthly average if subject-level drop didn't exceed 2.5
+    const overallMap = studentOverallMonthly.get(student.id);
+    if (overallMap && maxDropDelta <= 2.5) {
+      const months = MONTH_ORDER.filter((m) => overallMap.has(m));
+      if (months.length >= 2) {
+        const latestVals = overallMap.get(months[months.length - 1]) ?? [];
+        const prevVals = months.slice(0, -1).flatMap((m) => overallMap.get(m) ?? []);
+        if (latestVals.length > 0 && prevVals.length > 0) {
+          const latestAvg = latestVals.reduce((a, b) => a + b, 0) / latestVals.length;
+          const prevAvg = prevVals.reduce((a, b) => a + b, 0) / prevVals.length;
+          const drop = Number((prevAvg - latestAvg).toFixed(2));
+          if (drop > maxDropDelta) {
+            maxDropDelta = drop;
+            droppedSubject = 'میانگین کل دروس';
+            previousAvgScore = Number(prevAvg.toFixed(1));
+            latestScore = Number(latestAvg.toFixed(1));
+          }
+        }
+      }
+    }
+
+    const suddenGradeDrop = maxDropDelta > 2.5;
+    const recentAbsenceCount = recentAbsenceMap.get(student.id) ?? 0;
+    const recentLateCount = recentLateMap.get(student.id) ?? 0;
+    const recentAbsentOrLateCount = recentAbsenceCount + recentLateCount;
+    const recentAttendanceAlert = recentAbsentOrLateCount > 3;
+
+    const rawInfractions = disciplineCountMap.get(student.id) ?? 0;
+    const dailyDisciplinaryLogsCount = dailyDisciplinaryMap.get(student.id) ?? 0;
+    const disciplineInfractionCount = rawInfractions + dailyDisciplinaryLogsCount;
+    const criticalDisciplineCount = criticalDisciplineMap.get(student.id) ?? 0;
+    const disciplineAlert = disciplineInfractionCount >= 2 || criticalDisciplineCount >= 1;
+
+    const activeSignalCount =
+      (suddenGradeDrop ? 1 : 0) +
+      (recentAttendanceAlert ? 1 : 0) +
+      (disciplineAlert ? 1 : 0);
+
+    // Compute composite risk score (0..100)
+    let riskScore = 0;
+    const reasonsFa: string[] = [];
+
+    if (suddenGradeDrop) {
+      riskScore += maxDropDelta >= 4 ? 45 : 35;
+      reasonsFa.push(
+        `افت ناگهانی ${toPersianDigits(maxDropDelta.toFixed(1))} نمره‌ای در ${droppedSubject ?? 'دروس'} (از میانگین ${toPersianDigits(previousAvgScore ?? 0)} به ${toPersianDigits(latestScore ?? 0)})`
+      );
+    } else if (maxDropDelta >= 2.0 && activeSignalCount > 0) {
+      riskScore += 12;
+      reasonsFa.push(
+        `روند کاهشی ${toPersianDigits(maxDropDelta.toFixed(1))} نمره‌ای در ${droppedSubject ?? 'دروس'}`
+      );
+    }
+
+    if (recentAttendanceAlert) {
+      riskScore += recentAbsentOrLateCount >= 6 ? 40 : 30;
+      const parts: string[] = [];
+      if (recentAbsenceCount > 0) parts.push(`${toPersianDigits(recentAbsenceCount)} غیبت`);
+      if (recentLateCount > 0) parts.push(`${toPersianDigits(recentLateCount)} تأخیر`);
+      reasonsFa.push(
+        `تکرار غیبت/تأخیر در ۳۰ روز گذشته: ${toPersianDigits(recentAbsentOrLateCount)} مورد (${parts.join(' و ')})`
+      );
+    } else if (recentAbsentOrLateCount === 3 && activeSignalCount > 0) {
+      riskScore += 10;
+      reasonsFa.push(`۳ مورد غیبت یا تأخیر ثبت‌شده در ۳۰ روز گذشته`);
+    }
+
+    if (disciplineAlert) {
+      riskScore += criticalDisciplineCount >= 1 || disciplineInfractionCount >= 4 ? 42 : 30;
+      if (criticalDisciplineCount > 0) {
+        reasonsFa.push(
+          `${toPersianDigits(disciplineInfractionCount)} مورد انضباطی ثبت‌شده (شامل ${toPersianDigits(criticalDisciplineCount)} مورد بحرانی)`
+        );
+      } else {
+        reasonsFa.push(
+          `ثبت ${toPersianDigits(disciplineInfractionCount)} مورد تذکر یا تخلف انضباطی`
+        );
+      }
+    }
+
+    riskScore = Math.min(100, riskScore);
+
+    if (activeSignalCount === 0 && riskScore < 25) {
+      continue;
+    }
+
+    let riskLevel: RiskAlertLevel = 'yellow';
+    if (
+      activeSignalCount >= 3 ||
+      riskScore >= 75 ||
+      (criticalDisciplineCount >= 1 && (suddenGradeDrop || recentAttendanceAlert))
+    ) {
+      riskLevel = 'red';
+    } else if (activeSignalCount === 2 || riskScore >= 50) {
+      riskLevel = 'orange';
+    }
+
+    const suggestedActionFa =
+      riskLevel === 'red'
+        ? 'ارجاع فوری به مشاور مدرسه و هماهنگی جلسه حضوری با اولیا در اسرع وقت'
+        : riskLevel === 'orange'
+          ? 'ارجاع به مشاور و ارسال پیام پیگیری آموزشی-تربیتی برای اولیا'
+          : 'پایش هفتگی توسط معلم و ارسال پیام حمایتی به اولیا';
+
+    const cls = classMap.get(student.classId);
+
+    alerts.push({
+      id: `risk:${student.id}`,
+      studentId: student.id,
+      studentName: student.fullName,
+      classId: student.classId,
+      className: cls?.name ?? '—',
+      parentName: student.parentName,
+      parentMobile: student.parentMobile,
+      riskLevel,
+      riskScore,
+      signals: {
+        suddenGradeDrop,
+        maxGradeDropDelta: Number(maxDropDelta.toFixed(1)),
+        droppedSubject,
+        previousAvgScore,
+        latestScore,
+        recentAttendanceAlert,
+        recentAbsenceCount,
+        recentLateCount,
+        recentAbsentOrLateCount,
+        disciplineAlert,
+        disciplineInfractionCount,
+        criticalDisciplineCount,
+        dailyDisciplinaryLogsCount,
+        activeSignalCount,
+      },
+      reasonsFa,
+      suggestedActionFa,
+      hasActiveCounselingReferral: activeReferralStudents.has(student.id),
+    });
+  }
+
+  alerts.sort((a, b) => {
+    const pDiff = RISK_ALERT_LEVEL_META[b.riskLevel].priority - RISK_ALERT_LEVEL_META[a.riskLevel].priority;
+    if (pDiff !== 0) return pDiff;
+    if (b.riskScore !== a.riskScore) return b.riskScore - a.riskScore;
+    return a.studentName.localeCompare(b.studentName, 'fa');
+  });
+
+  const riskSummary: RiskWatchlistSummary = {
+    totalAtRisk: alerts.length,
+    redCount: alerts.filter((a) => a.riskLevel === 'red').length,
+    orangeCount: alerts.filter((a) => a.riskLevel === 'orange').length,
+    yellowCount: alerts.filter((a) => a.riskLevel === 'yellow').length,
+  };
+
+  return { riskAlerts: alerts, riskSummary };
+}
+
+/**
+ * Formats an empathetic, parent-friendly risk follow-up message suitable for
+ * both in-app Parent-Staff Messaging and single-column Eitaa/Bale/Shad export.
+ */
+export function buildParentRiskAlertMessage(params: {
+  schoolName: string;
+  alert: StudentRiskAlert;
+  todayJalali: string;
+}): string {
+  const { schoolName, alert, todayJalali } = params;
+  const levelLabel = RISK_ALERT_LEVEL_META[alert.riskLevel].labelFa;
+  const lines = [
+    `با سلام و احترام خدمت ولی گرامی دانش‌آموز عزیز «${alert.studentName}» (${alert.className})`,
+    `در پایش مستمر آموزشی و تربیتی ${schoolName} (تاریخ ${toPersianDigits(todayJalali)})، موارد زیر جهت همراهی و حمایت بیشتر شناسایی شده است (${levelLabel}):`,
+    ...alert.reasonsFa.map((r, idx) => `${toPersianDigits(idx + 1)}. ${r}`),
+    `پیشنهاد مدرسه: ${alert.suggestedActionFa}.`,
+    'خواهشمند است جهت هم‌فکری و برنامه‌ریزی حمایتی، با دفتر یا مشاور مدرسه در ارتباط باشید. با سپاس از همراهی شما.',
+  ];
+  return lines.join('\n');
 }
 
 export function computeSmartAnalyticsReport(input: SmartAnalyticsInput): SmartAnalyticsReport {
@@ -669,6 +1086,7 @@ export function computeSmartAnalyticsReport(input: SmartAnalyticsInput): SmartAn
     .sort((a, b) => b.avgGradeOutOf20 - a.avgGradeOutOf20);
 
   const totalRewardsPoints = input.studentRewards.length;
+  const { riskAlerts, riskSummary } = computeStudentRiskAlerts(input);
 
   return {
     overallAvgGradeOutOf20,
@@ -681,6 +1099,8 @@ export function computeSmartAnalyticsReport(input: SmartAnalyticsInput): SmartAn
     monthlyTrend,
     teacherMetrics,
     remedialRecommendations,
+    riskAlerts,
+    riskSummary,
   };
 }
 

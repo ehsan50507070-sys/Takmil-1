@@ -9,25 +9,31 @@ import type {
   FinanceStudentLedger,
   School,
   Student,
+  TuitionCheck,
 } from '../../types/domain';
 import {
   CHEQUE_STATUS_LABELS,
   computeLedgerSummary,
   EXPENSE_CATEGORY_LABELS,
+  formatRialEquivalent,
+  formatSayadId,
   INSTALLMENT_STATUS_LABELS,
   PAYMENT_METHOD_LABELS,
   resolveInstallmentStatus,
+  TUITION_CHECK_STATUS_LABELS,
   type SchoolFinanceKpis,
 } from './financeHelpers';
 
 export type FinancePrintMode =
   | { kind: 'receipt'; payment: FinancePaymentRecord; student: Student; classRoom?: ClassRoom }
+  | { kind: 'check_receipt'; check: TuitionCheck; student: Student; classRoom?: ClassRoom }
   | {
       kind: 'statement';
       ledger: FinanceStudentLedger;
       student: Student;
       classRoom?: ClassRoom;
       payments: FinancePaymentRecord[];
+      checks?: TuitionCheck[];
     }
   | {
       kind: 'debtors';
@@ -58,13 +64,34 @@ export const FinancePrintView: React.FC<FinancePrintViewProps> = ({
 }) => {
   if (mode.kind === 'receipt') {
     const { payment, student, classRoom } = mode;
+    const isChequeMethod = payment.method === 'cheque';
+    const serialNumber = payment.receiptNumber || `SR-${payment.id.slice(-6).toUpperCase()}`;
     return (
       <PrintShell
         school={school}
-        documentTitle="رسید رسمی پرداخت شهریه و خدمات آموزشی"
-        subtitle={`شماره رسید: ${payment.receiptNumber} · کد رهگیری: ${payment.trackingCode}`}
+        documentTitle={
+          isChequeMethod
+            ? 'رسید رسمی تحویل چک و پرداخت شهریه'
+            : 'رسید رسمی دریافت وجه نقد / واریزی شهریه'
+        }
+        subtitle={`شماره سریال یکتا: ${toPersianDigits(serialNumber)} · کد رهگیری: ${toPersianDigits(payment.trackingCode)}`}
       >
         <div className="print-only space-y-3 text-xs text-black">
+          <div className="flex items-center justify-between gap-2 p-2.5 border border-slate-500 rounded-lg bg-slate-50 tabular-nums">
+            <div>
+              <span className="text-slate-600">شماره سریال رسید: </span>
+              <strong dir="ltr">{toPersianDigits(serialNumber)}</strong>
+            </div>
+            <div>
+              <span className="text-slate-600">کد رهگیری سامانه: </span>
+              <strong dir="ltr">{toPersianDigits(payment.trackingCode)}</strong>
+            </div>
+            <div>
+              <span className="text-slate-600">تاریخ صدور: </span>
+              <strong>{toPersianDigits(todayJalali)}</strong>
+            </div>
+          </div>
+
           <div className="grid grid-cols-2 gap-3 p-3 border border-slate-400 rounded-lg">
             <div>
               <span className="text-slate-600">نام دانش‌آموز: </span>
@@ -98,7 +125,7 @@ export const FinancePrintView: React.FC<FinancePrintViewProps> = ({
               <span className="text-slate-600">شماره پیگیری: </span>
               <strong>{toPersianDigits(payment.trackingCode)}</strong>
             </div>
-            {payment.method === 'cheque' && (
+            {isChequeMethod && (
               <>
                 <div>
                   <span className="text-slate-600">سررسید چک: </span>
@@ -114,11 +141,14 @@ export const FinancePrintView: React.FC<FinancePrintViewProps> = ({
             )}
           </div>
 
-          <div className="p-3 border-2 border-slate-900 rounded-lg flex items-center justify-between bg-slate-50">
+          <div className="p-3 border-2 border-slate-900 rounded-lg flex items-center justify-between bg-slate-50 tabular-nums">
             <span className="font-bold text-sm">مبلغ کل دریافتی:</span>
-            <span className="font-extrabold text-base tabular-nums">
-              {formatToman(payment.amountToman)}
-            </span>
+            <div className="text-left">
+              <div className="font-extrabold text-base">{formatToman(payment.amountToman)}</div>
+              <div className="text-[11px] text-slate-600">
+                معادل {formatRialEquivalent(payment.amountToman)}
+              </div>
+            </div>
           </div>
 
           {payment.notes && (
@@ -128,8 +158,108 @@ export const FinancePrintView: React.FC<FinancePrintViewProps> = ({
             </div>
           )}
 
-          <div className="text-[11px] text-slate-700">
-            ثبت‌کننده سند: {payment.recordedBy} · تاریخ صدور رسید: {toPersianDigits(todayJalali)}
+          <div className="grid grid-cols-2 gap-6 pt-6 text-center text-[11px]">
+            <div className="border-t border-slate-400 pt-2">
+              مهر و امضای امور مالی {school.name} ({payment.recordedBy})
+            </div>
+            <div className="border-t border-slate-400 pt-2">
+              امضای پرداخت‌کننده / ولی محترم دانش‌آموز
+            </div>
+          </div>
+        </div>
+      </PrintShell>
+    );
+  }
+
+  if (mode.kind === 'check_receipt') {
+    const { check, student, classRoom } = mode;
+    const serial = check.receiptSerial || `SR-1405-${check.checkNumber}`;
+    const tracking = check.trackingCode || `CHK-${check.sayadId.slice(-6)}`;
+    return (
+      <PrintShell
+        school={school}
+        documentTitle="رسید رسمی تحویل چک صیادی شهریه"
+        subtitle={`شماره سریال یکتا: ${toPersianDigits(serial)} · کد رهگیری: ${toPersianDigits(tracking)}`}
+      >
+        <div className="print-only space-y-3 text-xs text-black">
+          <div className="flex items-center justify-between gap-2 p-2.5 border border-slate-500 rounded-lg bg-slate-50 tabular-nums">
+            <div>
+              <span className="text-slate-600">شماره سریال رسید: </span>
+              <strong dir="ltr">{toPersianDigits(serial)}</strong>
+            </div>
+            <div>
+              <span className="text-slate-600">کد رهگیری: </span>
+              <strong dir="ltr">{toPersianDigits(tracking)}</strong>
+            </div>
+            <div>
+              <span className="text-slate-600">تاریخ تحویل: </span>
+              <strong>{toPersianDigits(check.receivedDateJalali ?? todayJalali)}</strong>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 p-3 border border-slate-400 rounded-lg tabular-nums">
+            <div>
+              <span className="text-slate-600">نام دانش‌آموز: </span>
+              <strong>{student.fullName}</strong>
+            </div>
+            <div>
+              <span className="text-slate-600">کلاس / پایه: </span>
+              <strong>{classRoom?.name ?? '—'}</strong>
+            </div>
+            <div>
+              <span className="text-slate-600">نام صادرکننده چک: </span>
+              <strong>{check.issuerName}</strong>
+            </div>
+            <div>
+              <span className="text-slate-600">بانک صادرکننده: </span>
+              <strong>{check.bankName}</strong>
+            </div>
+            <div>
+              <span className="text-slate-600">شناسه ۱۶ رقمی صیاد: </span>
+              <strong dir="ltr">{formatSayadId(check.sayadId)}</strong>
+            </div>
+            <div>
+              <span className="text-slate-600">شماره چک: </span>
+              <strong>{toPersianDigits(check.checkNumber)}</strong>
+            </div>
+            <div>
+              <span className="text-slate-600">تاریخ سررسید جلالی: </span>
+              <strong>{toPersianDigits(check.dueDateJalali)}</strong>
+            </div>
+            <div>
+              <span className="text-slate-600">وضعیت فعلی چک: </span>
+              <strong>{TUITION_CHECK_STATUS_LABELS[check.status]}</strong>
+            </div>
+          </div>
+
+          <div className="p-3 border-2 border-slate-900 rounded-lg flex items-center justify-between bg-slate-50 tabular-nums">
+            <span className="font-bold text-sm">مبلغ اسمی چک تحویل‌شده:</span>
+            <div className="text-left">
+              <div className="font-extrabold text-base">{formatToman(check.amountToman)}</div>
+              <div className="text-[11px] text-slate-600">
+                معادل {formatRialEquivalent(check.amountToman)}
+              </div>
+            </div>
+          </div>
+
+          <p className="text-[11px] text-slate-700 leading-relaxed">
+            بدین‌وسیله گواهی می‌شود یک فقره چک صیادی با مشخصات فوق به امانت و جهت تسویه اقساط شهریه سال تحصیلی تحویل واحد مالی مدرسه گردید. کسر قطعی از مانده بدهی دانش‌آموز منوط به وصول کامل چک در سررسید مقرر خواهد بود.
+          </p>
+
+          {check.notes && (
+            <div className="p-2 border border-slate-300 rounded text-xs">
+              <strong>توضیحات: </strong>
+              {check.notes}
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-6 pt-6 text-center text-[11px]">
+            <div className="border-t border-slate-400 pt-2">
+              مهر و امضای امور مالی {school.name} ({check.recordedBy ?? 'مسئول مالی'})
+            </div>
+            <div className="border-t border-slate-400 pt-2">
+              امضای تحویل‌دهنده چک ({check.issuerName})
+            </div>
           </div>
         </div>
       </PrintShell>
@@ -137,8 +267,8 @@ export const FinancePrintView: React.FC<FinancePrintViewProps> = ({
   }
 
   if (mode.kind === 'statement') {
-    const { ledger, student, classRoom, payments } = mode;
-    const summary = computeLedgerSummary(ledger, todayJalali);
+    const { ledger, student, classRoom, payments, checks } = mode;
+    const summary = computeLedgerSummary(ledger, todayJalali, checks);
     return (
       <PrintShell
         school={school}

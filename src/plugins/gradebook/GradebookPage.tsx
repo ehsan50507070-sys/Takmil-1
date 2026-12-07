@@ -1,5 +1,5 @@
 // Add-on 8: Teacher Electronic Worksheet & Smart Gradebook («کاربرگ الکترونیک دبیر و دفتر کلاسی»)
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   Calculator,
@@ -10,11 +10,11 @@ import {
   GraduationCap,
   Lock,
   MessageSquareWarning,
-  Printer,
   Save,
   Sliders,
   Sparkles,
   Trash2,
+  XCircle,
 } from 'lucide-react';
 import { useSchoolData } from '../../core/data/DataContext';
 import { PrintShell } from '../../core/export/PrintShell';
@@ -27,18 +27,24 @@ import { formatJalaliDisplay } from '../../lib/jalali';
 import { copyTextToClipboard } from '../../lib/messenger';
 import type {
   DescriptiveLevel,
+  EvaluationMode,
   GradeAppeal,
   GradebookEntry,
   JalaliAcademicMonth,
   LessonPlanRecord,
   PeriodNumber,
 } from '../../types/domain';
+import { DescriptiveGradingTable } from './components/DescriptiveGradingTable';
 import {
   ACADEMIC_MONTHS,
   buildMonthlyTrendPoints,
   computeSmartContinuousScore,
   DEFAULT_GRADEBOOK_WEIGHTS,
+  DESCRIPTIVE_LEVEL_META,
+  DESCRIPTIVE_LEVELS,
+  generateElementaryDescriptiveFeedback,
   generatePersianDescriptiveReport,
+  resolveClassEvaluationMode,
   scoreToDescriptiveLevel,
 } from './gradebookHelpers';
 import { MonthlyTrendSvgChart } from './MonthlyTrendSvgChart';
@@ -55,12 +61,6 @@ import {
 type GradebookTab = 'grading' | 'lesson_plan' | 'continuous' | 'report_card' | 'appeals';
 
 const SUBJECT_LIST = ['ریاضی', 'فارسی', 'علوم تجربی', 'مطالعات اجتماعی', 'قرآن و هدیه‌ها'];
-const DESCRIPTIVE_LEVELS: DescriptiveLevel[] = [
-  'خیلی خوب',
-  'خوب',
-  'قابل قبول',
-  'نیاز به تلاش بیشتر',
-];
 
 const APPEAL_STATUS_META: Record<
   GradeAppeal['status'],
@@ -115,6 +115,7 @@ export const GradebookPage: React.FC = () => {
     deleteLessonPlan,
     upsertGradebookWeights,
     upsertGradeAppeal,
+    upsertClassRoom,
   } = useSchoolData();
   const { showToast } = useToast();
   const { navigate } = useRouter();
@@ -128,13 +129,15 @@ export const GradebookPage: React.FC = () => {
   const [selectedClassId, setSelectedClassId] = useState<string>(classes[0]?.id ?? '');
   const [selectedSubject, setSelectedSubject] = useState<string>('ریاضی');
   const [selectedMonth, setSelectedMonth] = useState<JalaliAcademicMonth>('آذر');
-  // Parent-mode flexible timeframe & all-subjects state (default: ALL subjects)
+
+  // Parent-mode flexible timeframe & all-subjects state
   const [parentTimeframe, setParentTimeframe] = useState<ReportTimeframe>('monthly');
   const [parentSubjectFilter, setParentSubjectFilter] = useState<string>('ALL');
 
-  const effectiveClassId = classes.some((c) => c.id === selectedClassId)
-    ? selectedClassId
-    : classes[0]?.id ?? '';
+  const effectiveClassId = useMemo(
+    () => (classes.some((c) => c.id === selectedClassId) ? selectedClassId : classes[0]?.id ?? ''),
+    [classes, selectedClassId]
+  );
 
   const classStudents = useMemo(
     () => students.filter((s) => s.active && s.classId === effectiveClassId),
@@ -144,8 +147,25 @@ export const GradebookPage: React.FC = () => {
   const [reportStudentId, setReportStudentId] = useState<string>(
     linkedStudent?.id ?? classStudents[0]?.id ?? ''
   );
-  const effectiveReportStudent =
-    classStudents.find((s) => s.id === reportStudentId) ?? linkedStudent ?? classStudents[0] ?? null;
+
+  const effectiveReportStudent = useMemo(
+    () =>
+      classStudents.find((s) => s.id === reportStudentId) ??
+      linkedStudent ??
+      classStudents[0] ??
+      null,
+    [classStudents, reportStudentId, linkedStudent]
+  );
+
+  // Local draft buffer for text inputs in numeric grading table (prevents storage thrashing on every keystroke)
+  const [noteDrafts, setNoteDrafts] = useState<
+    Record<string, { disciplinaryNote?: string; privateTeacherNote?: string }>
+  >({});
+
+  // Reset local drafts when scope changes
+  useEffect(() => {
+    setNoteDrafts({});
+  }, [effectiveClassId, selectedSubject, selectedMonth]);
 
   // Editable descriptive report paragraph overrides keyed by studentId+subject+month
   const [customReportTextMap, setCustomReportTextMap] = useState<Record<string, string>>({});
@@ -171,6 +191,57 @@ export const GradebookPage: React.FC = () => {
 
   const classMap = useMemo(() => new Map(classes.map((c) => [c.id, c])), [classes]);
   const studentMap = useMemo(() => new Map(students.map((s) => [s.id, s])), [students]);
+  const activeClass = classMap.get(effectiveClassId) ?? null;
+
+  const activeEvaluationMode = useMemo(
+    () => resolveClassEvaluationMode(activeClass, activeSchool),
+    [activeClass, activeSchool]
+  );
+
+  // O(1) lookup map for current class/subject/month grade entries
+  const currentScopeEntryMap = useMemo(() => {
+    const map = new Map<string, GradebookEntry>();
+    for (const g of gradebookEntries) {
+      if (
+        g.classId === effectiveClassId &&
+        g.subject === selectedSubject &&
+        g.jalaliMonth === selectedMonth
+      ) {
+        map.set(g.studentId, g);
+      }
+    }
+    return map;
+  }, [gradebookEntries, effectiveClassId, selectedSubject, selectedMonth]);
+
+  const getEntryForStudent = useCallback(
+    (studentId: string, month: JalaliAcademicMonth = selectedMonth) => {
+      if (month === selectedMonth) {
+        return currentScopeEntryMap.get(studentId);
+      }
+      return gradebookEntries.find(
+        (g) =>
+          g.studentId === studentId &&
+          g.classId === effectiveClassId &&
+          g.subject === selectedSubject &&
+          g.jalaliMonth === month
+      );
+    },
+    [currentScopeEntryMap, gradebookEntries, effectiveClassId, selectedSubject, selectedMonth]
+  );
+
+  const handleToggleClassEvaluationMode = async (mode: EvaluationMode) => {
+    if (!canManage || !activeClass || mode === activeEvaluationMode) return;
+    const res = await upsertClassRoom({ ...activeClass, evaluationMode: mode });
+    if (!res.ok) {
+      showToast(res.errorFa ?? 'امکان تغییر نظام ارزشیابی کلاس وجود نداشت.', 'error');
+      return;
+    }
+    showToast(
+      mode === 'descriptive'
+        ? `نظام ارزشیابی کلاس «${activeClass.name}» روی «توصیفی (دوره ابتدایی)» تنظیم شد.`
+        : `نظام ارزشیابی کلاس «${activeClass.name}» روی «عددی (۰ تا ۲۰)» تنظیم شد.`
+    );
+  };
 
   // Active weight configuration for selected class + subject
   const activeWeights = useMemo(() => {
@@ -195,65 +266,66 @@ export const GradebookPage: React.FC = () => {
     activeWeights.classActivityWeight +
     activeWeights.microQuizWeight;
 
-  // Helper to get or build a student's grade entry for current class/subject/month
-  const getEntryForStudent = (studentId: string, month: JalaliAcademicMonth = selectedMonth) => {
-    return gradebookEntries.find(
-      (g) =>
-        g.studentId === studentId &&
-        g.classId === effectiveClassId &&
-        g.subject === selectedSubject &&
-        g.jalaliMonth === month
-    );
-  };
+  const handleUpdateGradeField = useCallback(
+    (studentId: string, patch: Partial<GradebookEntry>) => {
+      if (!canManage || !effectiveClassId) return;
+      const existing = currentScopeEntryMap.get(studentId);
+      const entryId =
+        existing?.id ??
+        `${activeSchoolId}:gb:${effectiveClassId}:${selectedSubject}:${selectedMonth}:${studentId}`;
 
-  const handleUpdateGradeField = (
-    studentId: string,
-    patch: Partial<GradebookEntry>
-  ) => {
-    if (!canManage || !effectiveClassId) return;
-    const existing = getEntryForStudent(studentId);
-    const entryId =
-      existing?.id ??
-      `${activeSchoolId}:gb:${effectiveClassId}:${selectedSubject}:${selectedMonth}:${studentId}`;
+      const nextEntry: GradebookEntry = {
+        id: entryId,
+        schoolId: activeSchoolId,
+        studentId,
+        classId: effectiveClassId,
+        subject: selectedSubject,
+        jalaliMonth: selectedMonth,
+        jalaliDate: existing?.jalaliDate ?? defaultWorkdayJalali,
+        numericScore: existing?.numericScore,
+        descriptiveLevel: existing?.descriptiveLevel,
+        descriptiveFeedback: existing?.descriptiveFeedback,
+        oralQuizScore: existing?.oralQuizScore,
+        classActivityScore: existing?.classActivityScore,
+        microQuizScore: existing?.microQuizScore,
+        disciplinaryNote: existing?.disciplinaryNote,
+        privateTeacherNote: existing?.privateTeacherNote,
+        recordedBy: activeRole,
+        updatedAt: new Date().toISOString(),
+        ...patch,
+      };
 
-    const nextEntry: GradebookEntry = {
-      id: entryId,
-      schoolId: activeSchoolId,
-      studentId,
-      classId: effectiveClassId,
-      subject: selectedSubject,
-      jalaliMonth: selectedMonth,
-      jalaliDate: existing?.jalaliDate ?? defaultWorkdayJalali,
-      numericScore: existing?.numericScore,
-      descriptiveLevel: existing?.descriptiveLevel,
-      oralQuizScore: existing?.oralQuizScore,
-      classActivityScore: existing?.classActivityScore,
-      microQuizScore: existing?.microQuizScore,
-      disciplinaryNote: existing?.disciplinaryNote,
-      privateTeacherNote: existing?.privateTeacherNote,
-      recordedBy: activeRole,
-      updatedAt: new Date().toISOString(),
-      ...patch,
-    };
+      if (
+        patch.numericScore !== undefined &&
+        !validateGradeScore(patch.numericScore)
+      ) {
+        showToast('نمره باید عددی بین ۰ تا ۲۰ باشد.', 'error');
+        return;
+      }
 
-    if (
-      patch.numericScore !== undefined &&
-      !validateGradeScore(patch.numericScore)
-    ) {
-      showToast('نمره باید عددی بین ۰ تا ۲۰ باشد.', 'error');
-      return;
-    }
-
-    const res = upsertGradebookEntry(nextEntry);
-    if (!res.ok) {
-      showToast(res.errorFa ?? 'خطا در ثبت نمره.', 'error');
-    }
-  };
+      const res = upsertGradebookEntry(nextEntry);
+      if (!res.ok) {
+        showToast(res.errorFa ?? 'خطا در ثبت نمره.', 'error');
+      }
+    },
+    [
+      canManage,
+      effectiveClassId,
+      currentScopeEntryMap,
+      activeSchoolId,
+      selectedSubject,
+      selectedMonth,
+      defaultWorkdayJalali,
+      activeRole,
+      upsertGradebookEntry,
+      showToast,
+    ]
+  );
 
   // Live Smart Continuous Breakdown per student in selected class
   const continuousRows = useMemo(() => {
     return classStudents.map((st) => {
-      const entry = getEntryForStudent(st.id);
+      const entry = currentScopeEntryMap.get(st.id);
       const breakdown = computeSmartContinuousScore({
         studentId: st.id,
         classId: effectiveClassId,
@@ -268,14 +340,13 @@ export const GradebookPage: React.FC = () => {
     });
   }, [
     classStudents,
+    currentScopeEntryMap,
     effectiveClassId,
     selectedSubject,
     activeWeights,
     studentAttendance,
     homeworkAssignments,
     homeworkSubmissions,
-    gradebookEntries,
-    selectedMonth,
   ]);
 
   const handleWeightChange = (
@@ -296,10 +367,34 @@ export const GradebookPage: React.FC = () => {
     });
   };
 
+  const breakdownByStudentId = useMemo(
+    () => new Map(continuousRows.map((row) => [row.student.id, row.breakdown])),
+    [continuousRows]
+  );
+
   const handleApplyContinuousToGradebook = (studentId: string, finalScore: number) => {
+    const level = scoreToDescriptiveLevel(finalScore);
+    if (activeEvaluationMode === 'descriptive') {
+      const st = studentMap.get(studentId);
+      const breakdown = breakdownByStudentId.get(studentId);
+      handleUpdateGradeField(studentId, {
+        descriptiveLevel: level,
+        descriptiveFeedback:
+          currentScopeEntryMap.get(studentId)?.descriptiveFeedback ||
+          generateElementaryDescriptiveFeedback({
+            studentName: st?.fullName ?? 'دانش‌آموز',
+            subject: selectedSubject,
+            level,
+            attendanceRatePercent: breakdown?.attendanceRatePercent,
+            homeworkCompletionPercent: breakdown?.homeworkCompletionPercent,
+          }),
+      });
+      showToast(`سطح توصیفی «${level}» در دفتر ارزشیابی ماه جاری ثبت شد.`);
+      return;
+    }
     handleUpdateGradeField(studentId, {
       numericScore: finalScore,
-      descriptiveLevel: scoreToDescriptiveLevel(finalScore),
+      descriptiveLevel: level,
     });
     showToast('نمره مستمر محاسبه‌شده با موفقیت در دفتر نمره ماه جاری ثبت شد.');
   };
@@ -374,8 +469,11 @@ export const GradebookPage: React.FC = () => {
       month: selectedMonth,
       breakdown: reportStudentRow.breakdown,
       disciplinaryNote: reportStudentRow.entry?.disciplinaryNote,
+      descriptiveFeedback: reportStudentRow.entry?.descriptiveFeedback,
+      evaluationMode: activeEvaluationMode,
+      explicitDescriptiveLevel: reportStudentRow.entry?.descriptiveLevel,
     });
-  }, [effectiveReportStudent, reportStudentRow, selectedSubject, selectedMonth]);
+  }, [effectiveReportStudent, reportStudentRow, selectedSubject, selectedMonth, activeEvaluationMode]);
 
   const displayedReportText =
     customReportTextMap[reportDraftKey] ?? autoGeneratedReportText;
@@ -472,10 +570,11 @@ export const GradebookPage: React.FC = () => {
       return;
     }
 
-    // Automatically synchronize approved revised score into gradebook_entries
+    // Fix: spread `existing` BEFORE overriding `numericScore` and `descriptiveLevel`
     if (appeal.revisedScore !== undefined) {
       const existing = gradebookEntries.find((g) => g.id === appeal.gradeEntryId);
       upsertGradebookEntry({
+        ...existing,
         id: appeal.gradeEntryId,
         schoolId: appeal.schoolId,
         studentId: appeal.studentId,
@@ -483,7 +582,6 @@ export const GradebookPage: React.FC = () => {
         subject: appeal.subject,
         jalaliMonth: appeal.jalaliMonth,
         jalaliDate: existing?.jalaliDate ?? defaultWorkdayJalali,
-        ...existing,
         numericScore: appeal.revisedScore,
         descriptiveLevel:
           appeal.revisedDescriptiveLevel ?? scoreToDescriptiveLevel(appeal.revisedScore),
@@ -495,7 +593,33 @@ export const GradebookPage: React.FC = () => {
     showToast('اعتراض نمره با تایید نهایی مدیر مختومه و نمره نهایی در کارنامه ثبت شد.');
   };
 
-  const tabs: Array<{ id: GradebookTab; label: string; icon: React.ComponentType<{ className?: string }>; hidden?: boolean }> = [
+  // Principal rejects appeal and keeps original grade
+  const handlePrincipalRejectAppeal = (appeal: GradeAppeal) => {
+    if (!canApproveAppeals) return;
+    const note =
+      (principalNoteDraft[appeal.id] ?? '').trim() || 'نمره اولیه پس از بررسی مستندات تایید شد.';
+    const updated: GradeAppeal = {
+      ...appeal,
+      status: 'rejected',
+      principalNote: note,
+      principalApprovedByName: session?.displayName ?? activeSchool.principalName,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const res = upsertGradeAppeal(updated);
+    if (!res.ok) {
+      showToast(res.errorFa ?? 'خطا در ثبت تصمیم مدیر.', 'error');
+      return;
+    }
+    showToast('اعتراض رد شد و نمره اولیه دانش‌آموز تثبیت گردید.', 'info');
+  };
+
+  const tabs: Array<{
+    id: GradebookTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    hidden?: boolean;
+  }> = [
     { id: 'grading', label: 'نمره‌دهی و ارزشیابی', icon: ClipboardCheck, hidden: isParent },
     { id: 'lesson_plan', label: 'طرح درس و گزارش تدریس', icon: BookOpen, hidden: isParent },
     { id: 'continuous', label: 'محاسبه هوشمند نمره مستمر', icon: Calculator, hidden: isParent },
@@ -537,7 +661,7 @@ export const GradebookPage: React.FC = () => {
           </p>
         </div>
 
-        {/* Scope Selectors (Staff only; parents use the flexible multi-timeframe & all-subjects controls below) */}
+        {/* Scope Selectors (Staff only) */}
         {!isParent && (
           <div className="flex flex-wrap items-center gap-2">
             {classes.length > 0 && (
@@ -626,143 +750,235 @@ export const GradebookPage: React.FC = () => {
           })}
       </div>
 
-      {/* TAB A: Dual Grading (Descriptive + Numeric 0-20) & Private Teacher Notes */}
+      {/* TAB A: Dual Grading (Elementary Descriptive OR Numeric 0-20) & Private Teacher Notes */}
       {activeTab === 'grading' && !isParent && (
         <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
-          <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
-            <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
-              دفتر نمره {classMap.get(effectiveClassId)?.name} — {selectedSubject} (ماه {selectedMonth})
+          <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                {activeEvaluationMode === 'descriptive'
+                  ? `دفتر ارزشیابی توصیفی ${activeClass?.name ?? ''} — ${selectedSubject} (ماه ${selectedMonth})`
+                  : `دفتر نمره ${activeClass?.name ?? ''} — ${selectedSubject} (ماه ${selectedMonth})`}
+              </div>
+              <div className="mt-1 inline-flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+                <Lock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                <span>یادداشت محرمانه دبیر هرگز در پنل اولیا نمایش داده نمی‌شود</span>
+              </div>
             </div>
-            <div className="inline-flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-              <Lock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-              <span>یادداشت محرمانه دبیر هرگز در پنل اولیا نمایش داده نمی‌شود</span>
-            </div>
+
+            {canManage && activeClass && (
+              <div
+                role="group"
+                aria-label="تغییر نظام ارزشیابی کلاس"
+                className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+              >
+                <button
+                  type="button"
+                  aria-pressed={activeEvaluationMode === 'descriptive'}
+                  onClick={() => void handleToggleClassEvaluationMode('descriptive')}
+                  className={`min-h-[34px] px-3 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+                    activeEvaluationMode === 'descriptive'
+                      ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  توصیفی (ابتدایی)
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={activeEvaluationMode === 'numeric'}
+                  onClick={() => void handleToggleClassEvaluationMode('numeric')}
+                  className={`min-h-[34px] px-3 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+                    activeEvaluationMode === 'numeric'
+                      ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  عددی (۰ تا ۲۰)
+                </button>
+              </div>
+            )}
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-right text-xs sm:text-sm border-collapse">
-              <thead>
-                <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-600 dark:text-slate-300">
-                  <th className="py-3 px-3">دانش‌آموز</th>
-                  <th className="py-3 px-2 text-center w-24">نمره (۰-۲۰)</th>
-                  <th className="py-3 px-2 w-40">ارزشیابی توصیفی</th>
-                  <th className="py-3 px-2 text-center w-24">شفاهی</th>
-                  <th className="py-3 px-2 text-center w-24">فعالیت</th>
-                  <th className="py-3 px-2">ملاحظه انضباطی (کارنامه)</th>
-                  <th className="py-3 px-3">یادداشت محرمانه دبیر</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {classStudents.map((st) => {
-                  const entry = getEntryForStudent(st.id);
-                  return (
-                    <tr key={st.id} className="align-middle">
-                      <td className="py-2.5 px-3 font-bold text-slate-900 dark:text-slate-100 whitespace-nowrap">
-                        {st.fullName}
-                      </td>
-                      <td className="py-2.5 px-2">
-                        <input
-                          type="number"
-                          step="0.25"
-                          min={0}
-                          max={20}
-                          aria-label={`نمره عددی ${st.fullName}`}
-                          value={entry?.numericScore ?? ''}
-                          onChange={(e) => {
-                            const val = e.target.value === '' ? undefined : Number(e.target.value);
-                            if (val === undefined) return;
-                            handleUpdateGradeField(st.id, {
-                              numericScore: val,
-                              descriptiveLevel: scoreToDescriptiveLevel(val),
-                            });
-                          }}
-                          className="w-20 min-h-[36px] text-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 font-bold tabular-nums text-slate-900 dark:text-slate-100"
-                        />
-                      </td>
-                      <td className="py-2.5 px-2">
-                        <select
-                          aria-label={`سطح توصیفی ${st.fullName}`}
-                          value={entry?.descriptiveLevel ?? 'خیلی خوب'}
-                          onChange={(e) =>
-                            handleUpdateGradeField(st.id, {
-                              descriptiveLevel: e.target.value as DescriptiveLevel,
-                            })
-                          }
-                          className="w-full min-h-[36px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 text-xs font-semibold text-slate-800 dark:text-slate-100"
-                        >
-                          {DESCRIPTIVE_LEVELS.map((lvl) => (
-                            <option key={lvl} value={lvl}>
-                              {lvl}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="py-2.5 px-2">
-                        <input
-                          type="number"
-                          step="0.5"
-                          min={0}
-                          max={20}
-                          aria-label={`پرسش شفاهی ${st.fullName}`}
-                          value={entry?.oralQuizScore ?? ''}
-                          onChange={(e) => {
-                            const val = Number(e.target.value);
-                            if (validateGradeScore(val)) {
-                              handleUpdateGradeField(st.id, { oralQuizScore: val });
+          {activeEvaluationMode === 'descriptive' ? (
+            <DescriptiveGradingTable
+              students={classStudents}
+              subject={selectedSubject}
+              getEntry={(sid) => currentScopeEntryMap.get(sid)}
+              breakdownByStudentId={breakdownByStudentId}
+              canManage={canManage}
+              onUpdateField={handleUpdateGradeField}
+            />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-right text-xs sm:text-sm border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-600 dark:text-slate-300">
+                    <th className="py-3 px-3">دانش‌آموز</th>
+                    <th className="py-3 px-2 text-center w-24">نمره (۰-۲۰)</th>
+                    <th className="py-3 px-2 w-40">ارزشیابی توصیفی</th>
+                    <th className="py-3 px-2 text-center w-24">شفاهی</th>
+                    <th className="py-3 px-2 text-center w-24">فعالیت</th>
+                    <th className="py-3 px-2">ملاحظه انضباطی (کارنامه)</th>
+                    <th className="py-3 px-3">یادداشت محرمانه دبیر</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {classStudents.map((st) => {
+                    const entry = currentScopeEntryMap.get(st.id);
+                    const draft = noteDrafts[st.id];
+                    const discVal = draft?.disciplinaryNote ?? entry?.disciplinaryNote ?? '';
+                    const privVal = draft?.privateTeacherNote ?? entry?.privateTeacherNote ?? '';
+
+                    return (
+                      <tr key={st.id} className="align-middle">
+                        <td className="py-2.5 px-3 font-bold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                          {st.fullName}
+                        </td>
+                        <td className="py-2.5 px-2">
+                          <input
+                            type="number"
+                            step="0.25"
+                            min={0}
+                            max={20}
+                            disabled={!canManage}
+                            aria-label={`نمره عددی ${st.fullName}`}
+                            value={entry?.numericScore ?? ''}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              if (raw === '') {
+                                handleUpdateGradeField(st.id, {
+                                  numericScore: undefined,
+                                });
+                                return;
+                              }
+                              const val = Number(raw);
+                              if (!Number.isNaN(val)) {
+                                handleUpdateGradeField(st.id, {
+                                  numericScore: val,
+                                  descriptiveLevel: scoreToDescriptiveLevel(val),
+                                });
+                              }
+                            }}
+                            className="w-20 min-h-[36px] text-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 font-bold tabular-nums text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                          />
+                        </td>
+                        <td className="py-2.5 px-2">
+                          <select
+                            disabled={!canManage}
+                            aria-label={`سطح توصیفی ${st.fullName}`}
+                            value={entry?.descriptiveLevel ?? 'خیلی خوب'}
+                            onChange={(e) =>
+                              handleUpdateGradeField(st.id, {
+                                descriptiveLevel: e.target.value as DescriptiveLevel,
+                              })
                             }
-                          }}
-                          className="w-20 min-h-[36px] text-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 tabular-nums text-slate-900 dark:text-slate-100"
-                        />
-                      </td>
-                      <td className="py-2.5 px-2">
-                        <input
-                          type="number"
-                          step="0.5"
-                          min={0}
-                          max={20}
-                          aria-label={`فعالیت کلاسی ${st.fullName}`}
-                          value={entry?.classActivityScore ?? ''}
-                          onChange={(e) => {
-                            const val = Number(e.target.value);
-                            if (validateGradeScore(val)) {
-                              handleUpdateGradeField(st.id, { classActivityScore: val });
+                            className="w-full min-h-[36px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 text-xs font-semibold text-slate-800 dark:text-slate-100 disabled:opacity-60"
+                          >
+                            {DESCRIPTIVE_LEVELS.map((lvl) => (
+                              <option key={lvl} value={lvl}>
+                                {lvl}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="py-2.5 px-2">
+                          <input
+                            type="number"
+                            step="0.5"
+                            min={0}
+                            max={20}
+                            disabled={!canManage}
+                            aria-label={`پرسش شفاهی ${st.fullName}`}
+                            value={entry?.oralQuizScore ?? ''}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              if (raw === '') {
+                                handleUpdateGradeField(st.id, { oralQuizScore: undefined });
+                                return;
+                              }
+                              const val = Number(raw);
+                              if (validateGradeScore(val)) {
+                                handleUpdateGradeField(st.id, { oralQuizScore: val });
+                              }
+                            }}
+                            className="w-20 min-h-[36px] text-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 tabular-nums text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                          />
+                        </td>
+                        <td className="py-2.5 px-2">
+                          <input
+                            type="number"
+                            step="0.5"
+                            min={0}
+                            max={20}
+                            disabled={!canManage}
+                            aria-label={`فعالیت کلاسی ${st.fullName}`}
+                            value={entry?.classActivityScore ?? ''}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              if (raw === '') {
+                                handleUpdateGradeField(st.id, { classActivityScore: undefined });
+                                return;
+                              }
+                              const val = Number(raw);
+                              if (validateGradeScore(val)) {
+                                handleUpdateGradeField(st.id, { classActivityScore: val });
+                              }
+                            }}
+                            className="w-20 min-h-[36px] text-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 tabular-nums text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                          />
+                        </td>
+                        <td className="py-2.5 px-2 min-w-[180px]">
+                          <input
+                            type="text"
+                            disabled={!canManage}
+                            value={discVal}
+                            onChange={(e) =>
+                              setNoteDrafts((prev) => ({
+                                ...prev,
+                                [st.id]: { ...prev[st.id], disciplinaryNote: e.target.value },
+                              }))
                             }
-                          }}
-                          className="w-20 min-h-[36px] text-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 tabular-nums text-slate-900 dark:text-slate-100"
-                        />
-                      </td>
-                      <td className="py-2.5 px-2 min-w-[180px]">
-                        <input
-                          type="text"
-                          value={entry?.disciplinaryNote ?? ''}
-                          onChange={(e) =>
-                            handleUpdateGradeField(st.id, { disciplinaryNote: e.target.value })
-                          }
-                          placeholder="تذکر یا تشویق کلاسی..."
-                          className="w-full min-h-[36px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs text-slate-800 dark:text-slate-100"
-                        />
-                      </td>
-                      <td className="py-2.5 px-3 min-w-[200px]">
-                        <input
-                          type="text"
-                          value={entry?.privateTeacherNote ?? ''}
-                          onChange={(e) =>
-                            handleUpdateGradeField(st.id, { privateTeacherNote: e.target.value })
-                          }
-                          placeholder="یادداشت خصوصی معلم..."
-                          className="w-full min-h-[36px] rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50/40 dark:bg-amber-950/20 px-2.5 text-xs text-slate-800 dark:text-slate-100"
-                        />
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                            onBlur={(e) => {
+                              if (e.target.value !== (entry?.disciplinaryNote ?? '')) {
+                                handleUpdateGradeField(st.id, { disciplinaryNote: e.target.value });
+                              }
+                            }}
+                            placeholder="تذکر یا تشویق کلاسی..."
+                            className="w-full min-h-[36px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs text-slate-800 dark:text-slate-100 disabled:opacity-60"
+                          />
+                        </td>
+                        <td className="py-2.5 px-3 min-w-[200px]">
+                          <input
+                            type="text"
+                            disabled={!canManage}
+                            value={privVal}
+                            onChange={(e) =>
+                              setNoteDrafts((prev) => ({
+                                ...prev,
+                                [st.id]: { ...prev[st.id], privateTeacherNote: e.target.value },
+                              }))
+                            }
+                            onBlur={(e) => {
+                              if (e.target.value !== (entry?.privateTeacherNote ?? '')) {
+                                handleUpdateGradeField(st.id, { privateTeacherNote: e.target.value });
+                              }
+                            }}
+                            placeholder="یادداشت خصوصی معلم..."
+                            className="w-full min-h-[36px] rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50/40 dark:bg-amber-950/20 px-2.5 text-xs text-slate-800 dark:text-slate-100 disabled:opacity-60"
+                          />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </section>
       )}
 
-      {/* TAB B: Lesson Plan & Teaching Report (Supervision for Principal/Deputy, hidden from Parent) */}
+      {/* TAB B: Lesson Plan & Teaching Report */}
       {activeTab === 'lesson_plan' && !isParent && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <form
@@ -888,7 +1104,8 @@ export const GradebookPage: React.FC = () => {
 
             <button
               type="submit"
-              className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold"
+              disabled={!canManage}
+              className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-sm font-semibold"
             >
               <Save className="w-4 h-4" />
               ثبت طرح درس و گزارش تدریس
@@ -914,17 +1131,19 @@ export const GradebookPage: React.FC = () => {
                       {lp.topicTitle}
                     </h3>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const res = deleteLessonPlan(lp.id);
-                      if (res.ok) showToast('طرح درس حذف شد.', 'info');
-                    }}
-                    aria-label="حذف طرح درس"
-                    className="p-2 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  {canManage && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const res = deleteLessonPlan(lp.id);
+                        if (res.ok) showToast('طرح درس حذف شد.', 'info');
+                      }}
+                      aria-label="حذف طرح درس"
+                      className="p-2 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs leading-5">
@@ -949,7 +1168,7 @@ export const GradebookPage: React.FC = () => {
         </div>
       )}
 
-      {/* TAB C: Smart Continuous Assessment (Configurable Weights + Phase 3 Micro-Quiz Pre-Wired) */}
+      {/* TAB C: Smart Continuous Assessment */}
       {activeTab === 'continuous' && !isParent && (
         <div className="space-y-4">
           <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4">
@@ -991,6 +1210,7 @@ export const GradebookPage: React.FC = () => {
                     min={0}
                     max={60}
                     step={5}
+                    disabled={!canManage}
                     value={activeWeights[item.key]}
                     onChange={(e) => handleWeightChange(item.key, Number(e.target.value))}
                     className="w-full accent-indigo-600"
@@ -1043,22 +1263,37 @@ export const GradebookPage: React.FC = () => {
                           : '—'}
                       </td>
                       <td className="py-3 px-3 text-center">
-                        <div className="font-extrabold text-indigo-700 dark:text-indigo-400">
-                          {toPersianDigits(breakdown.finalScore.toFixed(2))} / ۲۰
-                        </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {breakdown.descriptiveLevel}
-                        </div>
+                        {activeEvaluationMode === 'descriptive' ? (
+                          <span
+                            className={`inline-flex px-2.5 py-1 rounded-md border text-xs font-bold ${
+                              DESCRIPTIVE_LEVEL_META[breakdown.descriptiveLevel].badgeClass
+                            }`}
+                          >
+                            {breakdown.descriptiveLevel}
+                          </span>
+                        ) : (
+                          <>
+                            <div className="font-extrabold text-indigo-700 dark:text-indigo-400">
+                              {toPersianDigits(breakdown.finalScore.toFixed(2))} / ۲۰
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {breakdown.descriptiveLevel}
+                            </div>
+                          </>
+                        )}
                       </td>
                       <td className="py-3 px-4 text-left">
                         <button
                           type="button"
+                          disabled={!canManage}
                           onClick={() =>
                             handleApplyContinuousToGradebook(student.id, breakdown.finalScore)
                           }
-                          className="min-h-[34px] px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap"
+                          className="min-h-[34px] px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap"
                         >
-                          ثبت در ماه {selectedMonth}
+                          {activeEvaluationMode === 'descriptive'
+                            ? `ثبت سطح در ماه ${selectedMonth}`
+                            : `ثبت در ماه ${selectedMonth}`}
                         </button>
                       </td>
                     </tr>
@@ -1070,7 +1305,7 @@ export const GradebookPage: React.FC = () => {
         </div>
       )}
 
-      {/* TAB D (Parent Mode): Upgraded Multi-Timeframe All-Subjects Report Card & Per-Subject SVG Charts */}
+      {/* TAB D (Parent Mode) */}
       {activeTab === 'report_card' && isParent && linkedStudent && (
         <ComprehensiveReportCardView
           student={linkedStudent}
@@ -1096,247 +1331,259 @@ export const GradebookPage: React.FC = () => {
         />
       )}
 
-      {/* TAB D (Staff Mode): Auto Descriptive Report Assistant + Native SVG Monthly Trend Chart + Printable Report Card */}
+      {/* TAB D (Staff Mode) */}
       {activeTab === 'report_card' && !isParent && effectiveReportStudent && reportStudentRow && (
         <div className="space-y-4">
           <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4">
             <div className="flex flex-wrap items-center gap-2">
-              {!isParent && (
-                <select
-                  aria-label="انتخاب دانش‌آموز جهت صدور کارنامه"
-                  value={effectiveReportStudent.id}
-                  onChange={(e) => setReportStudentId(e.target.value)}
-                  className="min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm font-semibold text-slate-800 dark:text-slate-100"
-                >
-                  {classStudents.map((st) => (
-                    <option key={st.id} value={st.id}>
-                      {st.fullName}
-                    </option>
-                  ))}
-                </select>
-              )}
+              <select
+                aria-label="انتخاب دانش‌آموز جهت صدور کارنامه"
+                value={effectiveReportStudent.id}
+                onChange={(e) => setReportStudentId(e.target.value)}
+                className="min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm font-semibold text-slate-800 dark:text-slate-100"
+              >
+                {classStudents.map((st) => (
+                  <option key={st.id} value={st.id}>
+                    {st.fullName}
+                  </option>
+                ))}
+              </select>
               <span className="text-xs text-slate-500 dark:text-slate-400">
-                دستیار هوشمند متن توصیفی را از حضور، تکالیف و نمرات زنده تولید می‌کند.
+                {activeEvaluationMode === 'descriptive'
+                  ? 'نمای استاندارد کارنامه توصیفی دوره ابتدایی (بدون معدل عددی)'
+                  : 'دستیار هوشمند متن توصیفی را از حضور، تکالیف و نمرات زنده تولید می‌کند.'}
               </span>
             </div>
 
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  void copyTextToClipboard(displayedReportText).then((ok) =>
-                    showToast(
-                      ok ? 'متن کارنامه توصیفی کپی شد.' : 'امکان کپی وجود نداشت.',
-                      ok ? 'success' : 'error'
-                    )
-                  );
-                }}
-                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
-              >
-                <Copy className="w-4 h-4" />
-                کپی متن توصیفی
-              </button>
-              <PrintButtons compact documentLabel="کارنامه ماهانه" />
-            </div>
+            {activeEvaluationMode === 'numeric' && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void copyTextToClipboard(displayedReportText).then((ok) =>
+                      showToast(
+                        ok ? 'متن کارنامه توصیفی کپی شد.' : 'امکان کپی وجود نداشت.',
+                        ok ? 'success' : 'error'
+                      )
+                    );
+                  }}
+                  className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                >
+                  <Copy className="w-4 h-4" />
+                  کپی متن توصیفی
+                </button>
+                <PrintButtons compact documentLabel="کارنامه ماهانه" />
+              </div>
+            )}
           </div>
 
-          <PrintShell
-            school={activeSchool}
-            documentTitle={`کارنامه ماهانه و تحلیل پیشرفت تحصیلی — ${effectiveReportStudent.fullName}`}
-            subtitle={`کلاس: ${classMap.get(effectiveReportStudent.classId)?.name ?? ''} · درس: ${selectedSubject} · ماه ${selectedMonth}`}
-          >
-            <div className="space-y-4">
-              {/* KPI Summary Strip */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 tabular-nums">
-                <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4">
-                  <div className="text-xs text-slate-500 dark:text-slate-400">نمره ماه {selectedMonth}</div>
-                  <div className="mt-1 text-2xl font-extrabold text-indigo-700 dark:text-indigo-400">
-                    {toPersianDigits(
-                      (reportStudentRow.entry?.numericScore ?? reportStudentRow.breakdown.finalScore).toFixed(1)
-                    )}{' '}
-                    / ۲۰
+          {activeEvaluationMode === 'descriptive' ? (
+            <ComprehensiveReportCardView
+              student={effectiveReportStudent}
+              classRoom={activeClass}
+              school={activeSchool}
+              studentProfile={studentProfiles.find((p) => p.studentId === effectiveReportStudent.id)}
+              gradebookEntries={gradebookEntries}
+              gradebookWeights={gradebookWeights}
+              studentAttendance={studentAttendance}
+              homeworkAssignments={homeworkAssignments}
+              homeworkSubmissions={homeworkSubmissions}
+              onlineExams={onlineExams}
+              onlineExamSubmissions={onlineExamSubmissions}
+              timeframe={parentTimeframe}
+              onTimeframeChange={setParentTimeframe}
+              selectedMonth={selectedMonth}
+              onSelectedMonthChange={setSelectedMonth}
+              selectedSubject={parentSubjectFilter}
+              onSelectedSubjectChange={setParentSubjectFilter}
+              isParent={false}
+              onNotify={(msg, tone) => showToast(msg, tone)}
+            />
+          ) : (
+            <PrintShell
+              school={activeSchool}
+              documentTitle={`کارنامه ماهانه و تحلیل پیشرفت تحصیلی — ${effectiveReportStudent.fullName}`}
+              subtitle={`کلاس: ${classMap.get(effectiveReportStudent.classId)?.name ?? ''} · درس: ${selectedSubject} · ماه ${selectedMonth}`}
+            >
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 tabular-nums">
+                  <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4">
+                    <div className="text-xs text-slate-500 dark:text-slate-400">نمره ماه {selectedMonth}</div>
+                    <div className="mt-1 text-2xl font-extrabold text-indigo-700 dark:text-indigo-400">
+                      {toPersianDigits(
+                        (reportStudentRow.entry?.numericScore ?? reportStudentRow.breakdown.finalScore).toFixed(1)
+                      )}{' '}
+                      / ۲۰
+                    </div>
+                    <div className="text-xs font-bold text-slate-700 dark:text-slate-300 mt-0.5">
+                      {reportStudentRow.entry?.descriptiveLevel ?? reportStudentRow.breakdown.descriptiveLevel}
+                    </div>
                   </div>
-                  <div className="text-xs font-bold text-slate-700 dark:text-slate-300 mt-0.5">
-                    {reportStudentRow.entry?.descriptiveLevel ?? reportStudentRow.breakdown.descriptiveLevel}
+                  <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4">
+                    <div className="text-xs text-slate-500 dark:text-slate-400">نمره مستمر هوشمند</div>
+                    <div className="mt-1 text-2xl font-extrabold text-emerald-700 dark:text-emerald-400">
+                      {toPersianDigits(reportStudentRow.breakdown.finalScore.toFixed(2))}
+                    </div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      مبتنی بر حضور و تکالیف
+                    </div>
                   </div>
-                </div>
-                <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4">
-                  <div className="text-xs text-slate-500 dark:text-slate-400">نمره مستمر هوشمند</div>
-                  <div className="mt-1 text-2xl font-extrabold text-emerald-700 dark:text-emerald-400">
-                    {toPersianDigits(reportStudentRow.breakdown.finalScore.toFixed(2))}
+                  <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4">
+                    <div className="text-xs text-slate-500 dark:text-slate-400">نرخ حضور کلاسی</div>
+                    <div className="mt-1 text-2xl font-extrabold text-slate-900 dark:text-slate-100">
+                      {toPersianDigits(reportStudentRow.breakdown.attendanceRatePercent)}٪
+                    </div>
                   </div>
-                  <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    مبتنی بر حضور و تکالیف
-                  </div>
-                </div>
-                <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4">
-                  <div className="text-xs text-slate-500 dark:text-slate-400">نرخ حضور کلاسی</div>
-                  <div className="mt-1 text-2xl font-extrabold text-slate-900 dark:text-slate-100">
-                    {toPersianDigits(reportStudentRow.breakdown.attendanceRatePercent)}٪
-                  </div>
-                </div>
-                <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4">
-                  <div className="text-xs text-slate-500 dark:text-slate-400">تحویل تکالیف آنلاین</div>
-                  <div className="mt-1 text-2xl font-extrabold text-slate-900 dark:text-slate-100">
-                    {toPersianDigits(reportStudentRow.breakdown.homeworkCompletionPercent)}٪
-                  </div>
-                </div>
-              </div>
-
-              {/* Native SVG Monthly Trend Chart */}
-              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5">
-                <MonthlyTrendSvgChart
-                  points={reportTrendPoints}
-                  studentName={effectiveReportStudent.fullName}
-                  subject={selectedSubject}
-                />
-              </div>
-
-              {/* Auto Descriptive Report Card Text (Editable by Teacher/Admin, Read-Only for Parent) */}
-              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                    ارزیابی توصیفی ماهانه (دستیار کارنامه)
-                  </h2>
-                  {!isParent && customReportTextMap[reportDraftKey] !== undefined && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setCustomReportTextMap((prev) => {
-                          const next = { ...prev };
-                          delete next[reportDraftKey];
-                          return next;
-                        })
-                      }
-                      className="no-print text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
-                    >
-                      بازتولید خودکار متن
-                    </button>
-                  )}
-                </div>
-
-                {!isParent ? (
-                  <>
-                    <textarea
-                      rows={4}
-                      value={displayedReportText}
-                      onChange={(e) =>
-                        setCustomReportTextMap((prev) => ({
-                          ...prev,
-                          [reportDraftKey]: e.target.value,
-                        }))
-                      }
-                      className="no-print w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-3.5 text-sm leading-7 text-slate-800 dark:text-slate-100"
-                    />
-                    <p className="print-only text-sm leading-7 text-black">{displayedReportText}</p>
-                  </>
-                ) : (
-                  <p className="text-sm leading-7 text-slate-700 dark:text-slate-200">
-                    {displayedReportText}
-                  </p>
-                )}
-              </div>
-            </div>
-          </PrintShell>
-        </div>
-      )}
-
-      {/* TAB E: Grade Appeals Workflow («ثبت شده» -> «پاسخ دبیر» -> «تایید نهایی مدیر») */}
-      {activeTab === 'appeals' && (
-        <div className="space-y-5">
-          {/* Parent Formal Objection Form + Shortcut to Private Parent-Staff Chat */}
-          {isParent && linkedStudent && (
-            <div className="space-y-4">
-              <form
-                onSubmit={handleParentSubmitAppeal}
-                className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-3"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <MessageSquareWarning className="w-5 h-5 text-amber-500 shrink-0" />
-                    <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
-                      ثبت درخواست بازبینی (اعتراض نمره) برای {linkedStudent.fullName}
-                    </h2>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => navigate('/parent-staff-chat')}
-                    className="min-h-[36px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold whitespace-nowrap shrink-0"
-                  >
-                    گفت‌وگوی اختصاصی با معلم / مدیر
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label
-                      htmlFor="gb-parent-appeal-subject"
-                      className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1"
-                    >
-                      درس مورد اعتراض
-                    </label>
-                    <select
-                      id="gb-parent-appeal-subject"
-                      value={selectedSubject}
-                      onChange={(e) => setSelectedSubject(e.target.value)}
-                      className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100"
-                    >
-                      {SUBJECT_LIST.map((subj) => (
-                        <option key={subj} value={subj}>
-                          درس: {subj}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="gb-parent-appeal-month"
-                      className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1"
-                    >
-                      ماه تحصیلی
-                    </label>
-                    <select
-                      id="gb-parent-appeal-month"
-                      value={appealMonth}
-                      onChange={(e) => setAppealMonth(e.target.value as JalaliAcademicMonth)}
-                      className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100"
-                    >
-                      {ACADEMIC_MONTHS.map((m) => (
-                        <option key={m} value={m}>
-                          ماه {m}
-                        </option>
-                      ))}
-                    </select>
+                  <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4">
+                    <div className="text-xs text-slate-500 dark:text-slate-400">تحویل تکالیف آنلاین</div>
+                    <div className="mt-1 text-2xl font-extrabold text-slate-900 dark:text-slate-100">
+                      {toPersianDigits(reportStudentRow.breakdown.homeworkCompletionPercent)}٪
+                    </div>
                   </div>
                 </div>
 
-                <div>
-                  <label
-                    htmlFor="gb-parent-appeal-reason"
-                    className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1"
-                  >
-                    توضیح درخواست بازبینی نمره
-                  </label>
-                  <textarea
-                    id="gb-parent-appeal-reason"
-                    rows={2}
-                    value={appealReason}
-                    onChange={(e) => setAppealReason(e.target.value)}
-                    placeholder="توضیح محترمانه خود درباره نمره این درس را بنویسید..."
-                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs sm:text-sm text-slate-900 dark:text-slate-100"
+                <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5">
+                  <MonthlyTrendSvgChart
+                    points={reportTrendPoints}
+                    studentName={effectiveReportStudent.fullName}
+                    subject={selectedSubject}
                   />
                 </div>
 
-                <div className="flex justify-end">
-                  <button
-                    type="submit"
-                    className="min-h-[40px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold whitespace-nowrap"
-                  >
-                    ثبت رسمی اعتراض نمره
-                  </button>
+                <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                      ارزیابی توصیفی ماهانه (دستیار کارنامه)
+                    </h2>
+                    {customReportTextMap[reportDraftKey] !== undefined && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCustomReportTextMap((prev) => {
+                            const next = { ...prev };
+                            delete next[reportDraftKey];
+                            return next;
+                          })
+                        }
+                        className="no-print text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                      >
+                        بازتولید خودکار متن
+                      </button>
+                    )}
+                  </div>
+
+                  <textarea
+                    rows={4}
+                    value={displayedReportText}
+                    onChange={(e) =>
+                      setCustomReportTextMap((prev) => ({
+                        ...prev,
+                        [reportDraftKey]: e.target.value,
+                      }))
+                    }
+                    className="no-print w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-3.5 text-sm leading-7 text-slate-800 dark:text-slate-100"
+                  />
+                  <p className="print-only text-sm leading-7 text-black">{displayedReportText}</p>
                 </div>
-              </form>
-            </div>
+              </div>
+            </PrintShell>
+          )}
+        </div>
+      )}
+
+      {/* TAB E: Grade Appeals Workflow */}
+      {activeTab === 'appeals' && (
+        <div className="space-y-5">
+          {isParent && linkedStudent && (
+            <form
+              onSubmit={handleParentSubmitAppeal}
+              className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <MessageSquareWarning className="w-5 h-5 text-amber-500 shrink-0" />
+                  <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
+                    ثبت درخواست بازبینی (اعتراض نمره) برای {linkedStudent.fullName}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigate('/parent-staff-chat')}
+                  className="min-h-[36px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold whitespace-nowrap shrink-0"
+                >
+                  گفت‌وگوی اختصاصی با معلم / مدیر
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="gb-parent-appeal-subject"
+                    className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1"
+                  >
+                    درس مورد اعتراض
+                  </label>
+                  <select
+                    id="gb-parent-appeal-subject"
+                    value={selectedSubject}
+                    onChange={(e) => setSelectedSubject(e.target.value)}
+                    className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100"
+                  >
+                    {SUBJECT_LIST.map((subj) => (
+                      <option key={subj} value={subj}>
+                        درس: {subj}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label
+                    htmlFor="gb-parent-appeal-month"
+                    className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1"
+                  >
+                    ماه تحصیلی
+                  </label>
+                  <select
+                    id="gb-parent-appeal-month"
+                    value={appealMonth}
+                    onChange={(e) => setAppealMonth(e.target.value as JalaliAcademicMonth)}
+                    className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100"
+                  >
+                    {ACADEMIC_MONTHS.map((m) => (
+                      <option key={m} value={m}>
+                        ماه {m}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="gb-parent-appeal-reason"
+                  className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1"
+                >
+                  توضیح درخواست بازبینی نمره
+                </label>
+                <textarea
+                  id="gb-parent-appeal-reason"
+                  rows={2}
+                  value={appealReason}
+                  onChange={(e) => setAppealReason(e.target.value)}
+                  placeholder="توضیح محترمانه خود درباره نمره این درس را بنویسید..."
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs sm:text-sm text-slate-900 dark:text-slate-100"
+                />
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  className="min-h-[40px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold whitespace-nowrap"
+                >
+                  ثبت رسمی اعتراض نمره
+                </button>
+              </div>
+            </form>
           )}
 
           {/* Appeals Workflow List */}
@@ -1381,10 +1628,23 @@ export const GradebookPage: React.FC = () => {
                   )}
 
                   {ap.principalNote && (
-                    <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60 p-3 text-xs leading-6 text-emerald-950 dark:text-emerald-200 flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    <div
+                      className={`rounded-xl p-3 text-xs leading-6 flex items-center gap-2 border ${
+                        ap.status === 'rejected'
+                          ? 'bg-rose-50/70 dark:bg-rose-950/30 border-rose-200 dark:border-rose-900/60 text-rose-950 dark:text-rose-200'
+                          : 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900/60 text-emerald-950 dark:text-emerald-200'
+                      }`}
+                    >
+                      {ap.status === 'rejected' ? (
+                        <XCircle className="w-4 h-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                      ) : (
+                        <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                      )}
                       <span>
-                        <strong>تایید نهایی مدیر ({ap.principalApprovedByName}):</strong>{' '}
+                        <strong>
+                          {ap.status === 'rejected' ? 'نظر نهایی مدیر' : 'تایید نهایی مدیر'} (
+                          {ap.principalApprovedByName}):
+                        </strong>{' '}
                         {ap.principalNote}
                       </span>
                     </div>
@@ -1394,10 +1654,8 @@ export const GradebookPage: React.FC = () => {
                   {ap.status === 'submitted' && canManage && (
                     <div className="pt-2 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
                       <input
-                        type="number"
-                        step="0.25"
-                        min={0}
-                        max={20}
+                        type="text"
+                        inputMode="decimal"
                         placeholder="نمره جدید (اختیاری)"
                         value={teacherRevScoreDraft[ap.id] ?? ''}
                         onChange={(e) =>
@@ -1424,12 +1682,12 @@ export const GradebookPage: React.FC = () => {
                     </div>
                   )}
 
-                  {/* Stage 3 Action: Principal final approval */}
+                  {/* Stage 3 Action: Principal final approval or rejection */}
                   {ap.status === 'teacher_reviewed' && canApproveAppeals && (
                     <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row gap-2">
                       <input
                         type="text"
-                        placeholder="دستور یا یادداشت تایید نهایی مدیر..."
+                        placeholder="دستور یا یادداشت نهایی مدیر..."
                         value={principalNoteDraft[ap.id] ?? ''}
                         onChange={(e) =>
                           setPrincipalNoteDraft((prev) => ({ ...prev, [ap.id]: e.target.value }))
@@ -1438,10 +1696,17 @@ export const GradebookPage: React.FC = () => {
                       />
                       <button
                         type="button"
+                        onClick={() => handlePrincipalRejectAppeal(ap)}
+                        className="min-h-[38px] px-3.5 rounded-xl border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs font-semibold whitespace-nowrap"
+                      >
+                        رد اعتراض
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => handlePrincipalApproveAppeal(ap)}
                         className="min-h-[38px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap"
                       >
-                        تایید نهایی مدیر و اعمال نمره
+                        تایید نهایی و اعمال نمره
                       </button>
                     </div>
                   )}

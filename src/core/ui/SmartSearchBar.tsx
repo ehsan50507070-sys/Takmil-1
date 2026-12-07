@@ -1,5 +1,5 @@
-// Dedicated Smart Fuzzy Search Bar («جستجوی هوشمند») for instant lookup across Student Names, National IDs, and Classes across all 3 schools
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+// Dedicated Smart Fuzzy Search Bar («جستجوی هوشمند») — Optimized with Deferred Search for 15,000+ Students
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
@@ -73,14 +73,19 @@ export const SmartSearchBar: React.FC = () => {
   const desktopInputRef = useRef<HTMLInputElement | null>(null);
   const mobileInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Defer fuzzy search computation so keystrokes remain 60fps across 15,000+ records
+  const deferredQuery = useDeferredValue(query);
+  const isSearching = query !== deferredQuery;
+  const isPanelVisible = desktopOpen || mobileModalOpen;
+
   const effectiveScope: 'all' | string =
     searchCatalog.canSearchAllSchools && schoolScope === 'all' ? 'all' : activeSchoolId;
 
-  // Compute all matches across current scope for live category counts
+  // Compute matches across current scope ONLY when search UI is open
   const allScopeResults = useMemo(() => {
-    if (!query.trim()) return [];
+    if (!isPanelVisible || !deferredQuery.trim()) return [];
     return runSmartFuzzySearch({
-      query,
+      query: deferredQuery,
       schools: searchCatalog.schools,
       students: searchCatalog.students,
       classes: searchCatalog.classes,
@@ -89,13 +94,13 @@ export const SmartSearchBar: React.FC = () => {
       schoolScope: effectiveScope,
       limit: 60,
     });
-  }, [query, searchCatalog, effectiveScope]);
+  }, [isPanelVisible, deferredQuery, searchCatalog, effectiveScope]);
 
   const filteredResults = useMemo<SmartSearchResult[]>(() => {
-    if (!query.trim()) return [];
+    if (!isPanelVisible || !deferredQuery.trim()) return [];
     if (category === 'all') return allScopeResults.slice(0, 14);
     return runSmartFuzzySearch({
-      query,
+      query: deferredQuery,
       schools: searchCatalog.schools,
       students: searchCatalog.students,
       classes: searchCatalog.classes,
@@ -104,16 +109,17 @@ export const SmartSearchBar: React.FC = () => {
       schoolScope: effectiveScope,
       limit: 14,
     });
-  }, [query, category, allScopeResults, searchCatalog, effectiveScope]);
+  }, [isPanelVisible, deferredQuery, category, allScopeResults, searchCatalog, effectiveScope]);
 
   const categoryCounts = useMemo(() => {
-    if (!query.trim()) {
+    if (!isPanelVisible || !deferredQuery.trim()) {
       return { all: 0, student: 0, national_id: 0, class: 0 };
     }
     let studentCount = 0;
     let natCount = 0;
     let classCount = 0;
-    for (const r of allScopeResults) {
+    for (let i = 0; i < allScopeResults.length; i++) {
+      const r = allScopeResults[i];
       if (r.entityType === 'student') {
         studentCount++;
         if (r.matchedField === 'کد ملی') natCount++;
@@ -127,7 +133,7 @@ export const SmartSearchBar: React.FC = () => {
       national_id: natCount,
       class: classCount,
     };
-  }, [query, allScopeResults]);
+  }, [isPanelVisible, deferredQuery, allScopeResults]);
 
   // Quick example suggestions derived dynamically from real catalog data
   const quickSuggestions = useMemo(() => {
@@ -160,7 +166,7 @@ export const SmartSearchBar: React.FC = () => {
   // Keep highlight index inside valid bounds when results change
   useEffect(() => {
     setHighlightedIndex(0);
-  }, [query, category, effectiveScope]);
+  }, [deferredQuery, category, effectiveScope]);
 
   // Close desktop popover when clicking outside
   useEffect(() => {
@@ -291,7 +297,7 @@ export const SmartSearchBar: React.FC = () => {
                 }`}
               >
                 <span>{tab.label}</span>
-                {query.trim().length > 0 && count > 0 && (
+                {deferredQuery.trim().length > 0 && count > 0 && (
                   <span className="text-[11px] tabular-nums opacity-80">
                     {toPersianDigits(count)}
                   </span>
@@ -368,9 +374,11 @@ export const SmartSearchBar: React.FC = () => {
       ) : filteredResults.length === 0 ? (
         <div className="p-6 text-center space-y-2">
           <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
-            نتیجه‌ای برای «{query.trim()}» در این دسته یافت نشد
+            {isSearching
+              ? 'در حال جستجو...'
+              : `نتیجه‌ای برای «${query.trim()}» در این دسته یافت نشد`}
           </p>
-          {category !== 'all' && allScopeResults.length > 0 ? (
+          {!isSearching && category !== 'all' && allScopeResults.length > 0 ? (
             <button
               type="button"
               onMouseDown={(e) => e.preventDefault()}
@@ -379,19 +387,19 @@ export const SmartSearchBar: React.FC = () => {
             >
               نمایش {toPersianDigits(allScopeResults.length)} نتیجه در «همه»
             </button>
-          ) : (
+          ) : !isSearching ? (
             <p className="text-xs text-slate-500 dark:text-slate-400">
               بخشی از نام دانش‌آموز، چند رقم از کد ملی یا نام پایه و کلاس را وارد کنید.
             </p>
-          )}
+          ) : null}
         </div>
       ) : (
         <ul
           role="listbox"
           aria-label="نتایج جستجوی هوشمند"
-          className={`divide-y divide-slate-100 dark:divide-slate-800 overflow-y-auto ${
-            isMobile ? 'max-h-[calc(100vh-195px)]' : 'max-h-[380px]'
-          }`}
+          className={`divide-y divide-slate-100 dark:divide-slate-800 overflow-y-auto transition-opacity ${
+            isSearching ? 'opacity-70' : 'opacity-100'
+          } ${isMobile ? 'max-h-[calc(100vh-195px)]' : 'max-h-[380px]'}`}
         >
           {filteredResults.map((item, idx) => {
             const accent = SCHOOL_ACCENT_STYLES[item.schoolAccent];
@@ -578,7 +586,7 @@ export const SmartSearchBar: React.FC = () => {
         </span>
       </button>
 
-      {/* Mobile & Tablet Smart Search Overlay Modal (portaled to document.body to escape header backdrop-filter containing block) */}
+      {/* Mobile & Tablet Smart Search Overlay Modal */}
       {mobileModalOpen &&
         typeof document !== 'undefined' &&
         createPortal(

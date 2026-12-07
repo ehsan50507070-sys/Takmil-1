@@ -16,6 +16,8 @@ export interface StudentSessionDraft {
   studentId: string;
   attendance: AttendanceStatus;
   scoreStr: string;
+  descriptiveLevel?: DescriptiveLevel;
+  descriptiveFeedback: string;
   homeworkState: QuickHomeworkState;
   disciplineKind: QuickDisciplineState;
   disciplineNote: string;

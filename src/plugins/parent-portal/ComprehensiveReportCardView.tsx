@@ -33,6 +33,8 @@ import type {
   StudentAttendanceRecord,
   StudentElectronicProfile,
 } from '../../types/domain';
+import { resolveClassEvaluationMode } from '../gradebook/gradebookHelpers';
+import { ElementaryDescriptiveReportView } from './ElementaryDescriptiveReportView';
 import {
   ALL_ACADEMIC_MONTHS,
   buildComprehensiveParentReport,
@@ -152,6 +154,11 @@ export const ComprehensiveReportCardView: React.FC<ComprehensiveReportCardViewPr
     };
   }, [studentProfile, school.id]);
 
+  const evaluationMode = useMemo(
+    () => resolveClassEvaluationMode(classRoom, school),
+    [classRoom, school]
+  );
+
   const report = useMemo(
     () =>
       buildComprehensiveParentReport({
@@ -159,6 +166,7 @@ export const ComprehensiveReportCardView: React.FC<ComprehensiveReportCardViewPr
         studentName: student.fullName,
         classId: student.classId,
         schoolId: school.id,
+        evaluationMode,
         timeframe,
         selectedMonth,
         selectedSubject,
@@ -175,6 +183,7 @@ export const ComprehensiveReportCardView: React.FC<ComprehensiveReportCardViewPr
       student.fullName,
       student.classId,
       school.id,
+      evaluationMode,
       timeframe,
       selectedMonth,
       selectedSubject,
@@ -304,7 +313,10 @@ export const ComprehensiveReportCardView: React.FC<ComprehensiveReportCardViewPr
     );
   };
 
-  const printDocTitle = `کارنامه جامع تحصیلی (${report.timeframeLabelFa}) — ${student.fullName}`;
+  const printDocTitle =
+    evaluationMode === 'descriptive'
+      ? `کارنامه ارزشیابی توصیفی دوره ابتدایی (${report.timeframeLabelFa}) — ${student.fullName}`
+      : `کارنامه جامع تحصیلی (${report.timeframeLabelFa}) — ${student.fullName}`;
   const isWideLandscapePrint =
     timeframe === 'full_year' && fullYearTableMode === 'full_9months';
 
@@ -399,41 +411,51 @@ export const ComprehensiveReportCardView: React.FC<ComprehensiveReportCardViewPr
           </div>
         </div>
 
-        {/* Second Utility Row: Display Mode (عددی / توصیفی / ترکیبی) + Full-Year View Switch */}
+        {/* Second Utility Row: Evaluation Mode / Display Mode + Full-Year View Switch */}
         <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-              قالب نمایش کارنامه:
-            </span>
-            <div
-              role="group"
-              aria-label="قالب نمایش نمرات"
-              className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700"
-            >
-              {(
-                [
-                  { id: 'combined', label: 'ترکیبی' },
-                  { id: 'numeric', label: 'عددی' },
-                  { id: 'descriptive', label: 'توصیفی' },
-                ] as const
-              ).map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  data-testid={`display-mode-${m.id}`}
-                  aria-pressed={displayMode === m.id}
-                  onClick={() => setDisplayMode(m.id)}
-                  className={`px-2.5 py-1 rounded-md text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
-                    displayMode === m.id
-                      ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-sm'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
+          {evaluationMode === 'descriptive' ? (
+            <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+              نظام ارزشیابی کلاس:{' '}
+              <span className="font-extrabold text-emerald-700 dark:text-emerald-400">
+                توصیفی (دوره ابتدایی)
+              </span>{' '}
+              · بدون محاسبه معدل عددی
             </div>
-          </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                قالب نمایش کارنامه:
+              </span>
+              <div
+                role="group"
+                aria-label="قالب نمایش نمرات"
+                className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700"
+              >
+                {(
+                  [
+                    { id: 'combined', label: 'ترکیبی' },
+                    { id: 'numeric', label: 'عددی' },
+                    { id: 'descriptive', label: 'توصیفی' },
+                  ] as const
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    data-testid={`display-mode-${m.id}`}
+                    aria-pressed={displayMode === m.id}
+                    onClick={() => setDisplayMode(m.id)}
+                    className={`px-2.5 py-1 rounded-md text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+                      displayMode === m.id
+                        ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-sm'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {timeframe === 'full_year' && (
             <div
@@ -523,6 +545,16 @@ export const ComprehensiveReportCardView: React.FC<ComprehensiveReportCardViewPr
             </div>
           </div>
 
+          {evaluationMode === 'descriptive' ? (
+            <ElementaryDescriptiveReportView
+              report={report}
+              timeframe={timeframe}
+              fullYearTableMode={fullYearTableMode}
+              isParent={isParent}
+              onQuickAppeal={onQuickAppeal}
+            />
+          ) : (
+            <>
           {/* Top 4 Timeframe-Aware KPI Cards */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 tabular-nums">
             <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4">
@@ -1072,6 +1104,8 @@ export const ComprehensiveReportCardView: React.FC<ComprehensiveReportCardViewPr
                 ))}
               </div>
             </section>
+          )}
+            </>
           )}
         </div>
       </PrintShell>

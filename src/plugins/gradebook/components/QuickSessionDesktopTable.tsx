@@ -2,8 +2,15 @@
 import React from 'react';
 import { Award, ShieldAlert } from 'lucide-react';
 import { toPersianDigits } from '../../../lib/digits';
-import type { AttendanceStatus, Student, StudentHealthProfile } from '../../../types/domain';
+import type {
+  AttendanceStatus,
+  DescriptiveLevel,
+  EvaluationMode,
+  Student,
+  StudentHealthProfile,
+} from '../../../types/domain';
 import { MedicalAlertBadge } from '../../health-clinic/MedicalAlertBadge';
+import { DESCRIPTIVE_LEVEL_META, DESCRIPTIVE_LEVELS } from '../gradebookHelpers';
 import {
   QUICK_ATTENDANCE_OPTIONS,
   QUICK_HOMEWORK_OPTIONS,
@@ -16,9 +23,12 @@ interface QuickSessionDesktopTableProps {
   students: Student[];
   drafts: Record<string, StudentSessionDraft>;
   healthProfileByStudentId: Map<string, StudentHealthProfile>;
+  evaluationMode: EvaluationMode;
   disabled: boolean;
   onAttendanceChange: (studentId: string, status: AttendanceStatus) => void;
   onScoreChange: (studentId: string, val: string) => void;
+  onDescriptiveLevelChange: (studentId: string, level: DescriptiveLevel) => void;
+  onDescriptiveFeedbackChange: (studentId: string, feedback: string) => void;
   onHomeworkChange: (studentId: string, state: QuickHomeworkState) => void;
   onDisciplineChange: (studentId: string, kind: QuickDisciplineState) => void;
   onDisciplineNoteChange: (studentId: string, note: string) => void;
@@ -28,9 +38,12 @@ export const QuickSessionDesktopTable: React.FC<QuickSessionDesktopTableProps> =
   students,
   drafts,
   healthProfileByStudentId,
+  evaluationMode,
   disabled,
   onAttendanceChange,
   onScoreChange,
+  onDescriptiveLevelChange,
+  onDescriptiveFeedbackChange,
   onHomeworkChange,
   onDisciplineChange,
   onDisciplineNoteChange,
@@ -42,7 +55,11 @@ export const QuickSessionDesktopTable: React.FC<QuickSessionDesktopTableProps> =
           <tr>
             <th className="py-3 px-4 font-semibold">دانش‌آموز</th>
             <th className="py-3 px-3 font-semibold whitespace-nowrap">۱. حضور و غیاب</th>
-            <th className="py-3 px-3 font-semibold whitespace-nowrap">۲. نمره کلاسی</th>
+            <th className="py-3 px-3 font-semibold whitespace-nowrap">
+              {evaluationMode === 'descriptive'
+                ? '۲. ارزشیابی توصیفی و بازخورد'
+                : '۲. نمره کلاسی'}
+            </th>
             <th className="py-3 px-3 font-semibold whitespace-nowrap">۳. تکلیف جلسه قبل</th>
             <th className="py-3 px-4 font-semibold whitespace-nowrap">۴. تشویق / تذکر</th>
           </tr>
@@ -95,19 +112,55 @@ export const QuickSessionDesktopTable: React.FC<QuickSessionDesktopTableProps> =
                   </div>
                 </td>
 
-                {/* Session Score */}
-                <td className="py-2.5 px-3 whitespace-nowrap">
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    dir="ltr"
-                    disabled={disabled}
-                    aria-label={`نمره کلاسی ${st.fullName}`}
-                    value={draft.scoreStr}
-                    onChange={(e) => onScoreChange(st.id, e.target.value)}
-                    placeholder="۰-۲۰"
-                    className="w-20 min-h-[36px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 text-center text-sm font-bold tabular-nums text-slate-900 dark:text-slate-100"
-                  />
+                {/* Session Score or Descriptive Assessment */}
+                <td className="py-2.5 px-3">
+                  {evaluationMode === 'descriptive' ? (
+                    <div className="space-y-1.5 min-w-[230px]">
+                      <div className="flex flex-wrap items-center gap-1">
+                        {DESCRIPTIVE_LEVELS.map((lvl) => {
+                          const active = draft.descriptiveLevel === lvl;
+                          const meta = DESCRIPTIVE_LEVEL_META[lvl];
+                          return (
+                            <button
+                              key={lvl}
+                              type="button"
+                              disabled={disabled}
+                              aria-pressed={active}
+                              onClick={() => onDescriptiveLevelChange(st.id, lvl)}
+                              className={`min-h-[32px] px-2 rounded-lg border text-[11px] font-bold transition-colors whitespace-nowrap ${
+                                active
+                                  ? meta.activeButtonClass
+                                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                              }`}
+                            >
+                              {meta.shortLabel}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <input
+                        type="text"
+                        disabled={disabled}
+                        aria-label={`بازخورد تشریحی ${st.fullName}`}
+                        value={draft.descriptiveFeedback}
+                        onChange={(e) => onDescriptiveFeedbackChange(st.id, e.target.value)}
+                        placeholder="بازخورد تشریحی معلم (اختیاری)..."
+                        className="w-full min-h-[32px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 text-xs text-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                  ) : (
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      dir="ltr"
+                      disabled={disabled}
+                      aria-label={`نمره کلاسی ${st.fullName}`}
+                      value={draft.scoreStr}
+                      onChange={(e) => onScoreChange(st.id, e.target.value)}
+                      placeholder="۰-۲۰"
+                      className="w-20 min-h-[36px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 text-center text-sm font-bold tabular-nums text-slate-900 dark:text-slate-100"
+                    />
+                  )}
                 </td>
 
                 {/* Previous Homework */}

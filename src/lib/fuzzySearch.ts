@@ -1,5 +1,5 @@
 // Pure, zero-dependency Persian & Numeric Fuzzy Search Engine across Multi-School Students, National IDs, and Classes
-import { toAsciiDigits } from './digits';
+import { normalizePersianDigits, normalizePersianForMatching } from './persianNormalizer';
 import type { AccentTheme, ClassRoom, School, Student, Teacher } from '../types/domain';
 
 export type SmartSearchCategory = 'all' | 'student' | 'national_id' | 'class';
@@ -45,35 +45,11 @@ export interface SmartSearchOptions {
   limit?: number;
 }
 
-const PERSIAN_CHAR_MAP: Record<string, string> = {
-  ي: 'ی',
-  ى: 'ی',
-  ئ: 'ی',
-  ك: 'ک',
-  ة: 'ه',
-  ۀ: 'ه',
-  أ: 'ا',
-  إ: 'ا',
-  آ: 'ا',
-  ؤ: 'و',
-};
-
-const DIACRITICS_REGEX = /[\u064B-\u065F\u0670\u0640]/g;
-const SEPARATORS_REGEX = /[\u200C\u200D\-_–—/\\.,:;()[\]{}]+/g;
-
 /**
- * Normalizes Persian/Arabic characters, strips diacritics/ZWNJ, converts Persian & Arabic-Indic digits to ASCII.
+ * Normalizes Persian/Arabic characters (ي->ی, ك->ک), strips diacritics/ZWNJ, converts Persian & Arabic-Indic digits to ASCII.
  */
 export function normalizePersianForSearch(input: string): string {
-  if (!input) return '';
-  let out = toAsciiDigits(input).toLowerCase();
-  out = out.replace(DIACRITICS_REGEX, '');
-  let mapped = '';
-  for (let i = 0; i < out.length; i++) {
-    const ch = out[i];
-    mapped += PERSIAN_CHAR_MAP[ch] ?? ch;
-  }
-  return mapped.replace(SEPARATORS_REGEX, ' ').replace(/\s+/g, ' ').trim();
+  return normalizePersianForMatching(input);
 }
 
 /**
@@ -285,8 +261,8 @@ export function fuzzyMatchScore(rawQuery: string, rawTarget: string): number {
  * Supports Persian digits, ASCII digits, partial prefixes/substrings, and 1-2 digit typos.
  */
 export function fuzzyNumericMatchScore(rawQuery: string, rawNumericTarget: string): number {
-  const qDigits = toAsciiDigits(rawQuery).replace(/\D/g, '');
-  const tDigits = toAsciiDigits(rawNumericTarget).replace(/\D/g, '');
+  const qDigits = normalizePersianDigits(rawQuery, 'ascii').replace(/\D/g, '');
+  const tDigits = normalizePersianDigits(rawNumericTarget, 'ascii').replace(/\D/g, '');
   if (!qDigits || !tDigits) return 0;
 
   if (tDigits === qDigits) return 100;

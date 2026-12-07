@@ -187,6 +187,8 @@ export const SchoolDirectoryPage: React.FC = () => {
         onChangeClsCapacity={dir.setClsCapacity}
         clsHomeroomTeacherId={dir.clsHomeroomTeacherId}
         onChangeClsHomeroomTeacherId={dir.setClsHomeroomTeacherId}
+        clsEvaluationMode={dir.clsEvaluationMode}
+        onChangeClsEvaluationMode={dir.setClsEvaluationMode}
         onSubmit={(e) => void dir.handleSaveClass(e)}
       />
 

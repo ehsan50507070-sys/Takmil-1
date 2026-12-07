@@ -5,6 +5,7 @@ import type {
   FinanceFeePlan,
   FinancePaymentRecord,
   FinanceStudentLedger,
+  TuitionCheck,
 } from '../../../types/domain';
 import {
   authorizeMutation,
@@ -21,6 +22,7 @@ export interface FinanceDataSliceValue {
   financeLedgers: FinanceStudentLedger[];
   financePayments: FinancePaymentRecord[];
   financeExpenses: FinanceExpenseRecord[];
+  tuitionChecks: TuitionCheck[];
   complexPhase6Dataset: ComplexPhase6Dataset | null;
   upsertFinanceFeePlan: (plan: FinanceFeePlan) => MutationResult;
   upsertFinanceLedger: (ledger: FinanceStudentLedger) => MutationResult;
@@ -34,6 +36,8 @@ export interface FinanceDataSliceValue {
   ) => MutationResult;
   upsertFinanceExpense: (expense: FinanceExpenseRecord) => MutationResult;
   deleteFinanceExpense: (expenseId: string) => MutationResult;
+  upsertTuitionCheck: (check: TuitionCheck) => MutationResult;
+  deleteTuitionCheck: (checkId: string) => MutationResult;
   addTripFeeToStudents: (params: {
     studentIds: string[];
     title: string;
@@ -91,6 +95,18 @@ export const FinanceDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
       .filter((e) => e.schoolId === resolvedSchoolId)
       .sort((a, b) => b.jalaliDate.localeCompare(a.jalaliDate));
   }, [dataset.finance_expenses, resolvedSchoolId, session, roleDef.canAccessFinance]);
+
+  const tuitionChecks = useMemo(() => {
+    if (!session || !roleDef.canAccessFinance) return [];
+    const list = (dataset.tuition_checks ?? [])
+      .filter((c) => c.schoolId === resolvedSchoolId)
+      .sort((a, b) => a.dueDateJalali.localeCompare(b.dueDateJalali));
+    if (session.role === 'parent') {
+      if (!linkedStudent) return [];
+      return list.filter((c) => c.studentId === linkedStudent.id);
+    }
+    return list;
+  }, [dataset.tuition_checks, resolvedSchoolId, session, roleDef.canAccessFinance, linkedStudent]);
 
   const complexPhase6Dataset = useMemo<ComplexPhase6Dataset | null>(() => {
     if (!session || !roleDef.canViewComplexComparison) return null;
@@ -287,6 +303,49 @@ export const FinanceDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
     [authGuardContext, dataset.finance_expenses, resolvedSchoolId]
   );
 
+  const upsertTuitionCheck = useCallback(
+    (check: TuitionCheck): MutationResult => {
+      const normalized: TuitionCheck = {
+        ...check,
+        schoolId: resolvedSchoolId,
+        updatedAt: new Date().toISOString(),
+      };
+      const decision = authorizeMutation(authGuardContext, 'tuition_checks', 'write', {
+        schoolId: normalized.schoolId,
+        record: normalized,
+      });
+      if (!decision.allowed) return { ok: false, errorFa: decision.reasonFa };
+      setDataset((prev) => ({
+        ...prev,
+        tuition_checks: [
+          ...(prev.tuition_checks ?? []).filter((c) => c.id !== normalized.id),
+          normalized,
+        ],
+      }));
+      void sharedRepository.putItem('tuition_checks', normalized).catch(() => {});
+      return { ok: true };
+    },
+    [authGuardContext, resolvedSchoolId]
+  );
+
+  const deleteTuitionCheck = useCallback(
+    (checkId: string): MutationResult => {
+      const existing = (dataset.tuition_checks ?? []).find((c) => c.id === checkId);
+      const decision = authorizeMutation(authGuardContext, 'tuition_checks', 'delete', {
+        schoolId: existing?.schoolId ?? resolvedSchoolId,
+        record: existing,
+      });
+      if (!decision.allowed) return { ok: false, errorFa: decision.reasonFa };
+      setDataset((prev) => ({
+        ...prev,
+        tuition_checks: (prev.tuition_checks ?? []).filter((c) => c.id !== checkId),
+      }));
+      void sharedRepository.deleteItem('tuition_checks', checkId, resolvedSchoolId).catch(() => {});
+      return { ok: true };
+    },
+    [authGuardContext, dataset.tuition_checks, resolvedSchoolId]
+  );
+
   const addTripFeeToStudents = useCallback(
     async (params: {
       studentIds: string[];
@@ -348,6 +407,7 @@ export const FinanceDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
       financeLedgers,
       financePayments,
       financeExpenses,
+      tuitionChecks,
       complexPhase6Dataset,
       upsertFinanceFeePlan,
       upsertFinanceLedger,
@@ -355,22 +415,11 @@ export const FinanceDataProvider: React.FC<{ children: React.ReactNode }> = ({ c
       deleteFinancePayment,
       upsertFinanceExpense,
       deleteFinanceExpense,
+      upsertTuitionCheck,
+      deleteTuitionCheck,
       addTripFeeToStudents,
     }),
-    [
-      financeFeePlans,
-      financeLedgers,
-      financePayments,
-      financeExpenses,
-      complexPhase6Dataset,
-      upsertFinanceFeePlan,
-      upsertFinanceLedger,
-      recordFinancePayment,
-      deleteFinancePayment,
-      upsertFinanceExpense,
-      deleteFinanceExpense,
-      addTripFeeToStudents,
-    ]
+    [financeFeePlans, financeLedgers, financePayments, financeExpenses, tuitionChecks, complexPhase6Dataset, upsertFinanceFeePlan, upsertFinanceLedger, recordFinancePayment, deleteFinancePayment, upsertFinanceExpense, deleteFinanceExpense, upsertTuitionCheck, deleteTuitionCheck, addTripFeeToStudents]
   );
 
   return <FinanceDataContext.Provider value={value}>{children}</FinanceDataContext.Provider>;

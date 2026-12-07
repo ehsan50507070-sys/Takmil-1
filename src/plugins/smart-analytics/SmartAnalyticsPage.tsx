@@ -30,8 +30,9 @@ import { downloadTextFile } from '../../lib/csv';
 import { toPersianDigits } from '../../lib/digits';
 import { getTodayJalali } from '../../lib/jalali';
 import { copyTextToClipboard } from '../../lib/messenger';
-import type { RemedialPlanRecord, RemedialPlanStatus } from '../../types/domain';
+import type { CounselingSession, RemedialPlanRecord, RemedialPlanStatus } from '../../types/domain';
 import {
+  buildParentRiskAlertMessage,
   buildRemedialRecommendationsCsv,
   buildSmartAnalyticsMessengerReport,
   computeComplexAnalyticsComparison,
@@ -39,9 +40,14 @@ import {
   INSIGHT_SEVERITY_LABELS,
   REMEDIAL_STATUS_LABELS,
   type RemedialRecommendation,
+  type StudentRiskAlert,
 } from './smartAnalyticsHelpers';
+import {
+  EarlyWarningWatchlistPanel,
+  type CounselingReferralPayload,
+} from './EarlyWarningWatchlistPanel';
 
-type AnalyticsTabId = 'overview' | 'remedial' | 'teachers' | 'complex';
+type AnalyticsTabId = 'overview' | 'watchlist' | 'remedial' | 'teachers' | 'complex';
 type AnalyticsPrintKind = 'executive' | 'remedial';
 
 export const SmartAnalyticsPage: React.FC = () => {
@@ -63,9 +69,14 @@ export const SmartAnalyticsPage: React.FC = () => {
     flippedTelemetry,
     studentRewards,
     remedialPlans,
+    disciplineRecords,
+    dailyLogs,
+    counselingSessions,
     complexPhase6Dataset,
     upsertRemedialPlan,
     deleteRemedialPlan,
+    upsertCounselingSession,
+    sendParentStaffMessage,
   } = useSchoolData();
 
   const { getSectionTitle } = useSectionLabel();
@@ -97,6 +108,9 @@ export const SmartAnalyticsPage: React.FC = () => {
         flippedTelemetry,
         studentRewards,
         remedialPlans,
+        disciplineRecords,
+        dailyLogs,
+        counselingSessions,
       }),
     [
       students,
@@ -111,6 +125,9 @@ export const SmartAnalyticsPage: React.FC = () => {
       flippedTelemetry,
       studentRewards,
       remedialPlans,
+      disciplineRecords,
+      dailyLogs,
+      counselingSessions,
     ]
   );
 
@@ -241,8 +258,83 @@ export const SmartAnalyticsPage: React.FC = () => {
     }
   };
 
+  const handleReferToCounselor = async (payload: CounselingReferralPayload): Promise<boolean> => {
+    const nowIso = new Date().toISOString();
+    const isCounselorOrSuper = activeRole === 'counselor' || activeRole === 'super_admin';
+    const rec: CounselingSession = {
+      id: '',
+      complexId: activeSchool.complexId || 'complex-1',
+      schoolId: activeSchoolId,
+      academicYearId: activeSchool.academicYear || '1405-1406',
+      studentId: payload.alert.studentId,
+      classId: payload.alert.classId,
+      jalaliDate: payload.jalaliDate,
+      timeHm: payload.timeHm,
+      mode: payload.mode,
+      status: isCounselorOrSuper ? 'scheduled' : 'requested',
+      requestedByRole: activeRole,
+      requestedByName: session?.displayName ?? 'کادر مدرسه',
+      isReferral: true,
+      referredByUserId: session?.userId,
+      referralReason: payload.reason,
+      counselorUserId: isCounselorOrSuper ? session?.userId : `user-counselor-${activeSchoolId}`,
+      counselorName: isCounselorOrSuper ? session?.displayName ?? 'مشاور مدرسه' : 'مشاور مدرسه',
+      shareWithParent: false,
+      shareWithTeacher: true,
+      createdAtIso: nowIso,
+      updatedAtIso: nowIso,
+    };
+    const res = await upsertCounselingSession(rec);
+    if (res.ok) {
+      setActionNotice(
+        `جلسه ارجاع مشاوره برای «${payload.alert.studentName}» در تاریخ ${toPersianDigits(payload.jalaliDate)} با موفقیت در پلاگین مشاوره ثبت شد.`
+      );
+      return true;
+    }
+    setActionNotice(res.errorFa ?? 'خطا در ثبت جلسه ارجاع مشاوره.');
+    return false;
+  };
+
+  const handleSendRiskMessageToParent = async (alert: StudentRiskAlert): Promise<boolean> => {
+    const messageText = buildParentRiskAlertMessage({
+      schoolName: activeSchool.name,
+      alert,
+      todayJalali,
+    });
+    const channelType = activeRole === 'teacher' ? 'teacher' : 'principal';
+    const msgRes = sendParentStaffMessage({
+      studentId: alert.studentId,
+      classId: alert.classId,
+      channelType,
+      text: messageText,
+    });
+    const copied = await copyTextToClipboard(messageText);
+
+    if (msgRes.ok) {
+      setActionNotice(
+        copied
+          ? `پیام پیگیری برای ولی «${alert.studentName}» در پیام‌رسان داخلی ارسال و نسخه ایتا/بله/شاد کپی شد.`
+          : `پیام پیگیری برای ولی «${alert.studentName}» در پیام‌رسان داخلی با موفقیت ارسال شد.`
+      );
+      return true;
+    }
+    if (copied) {
+      setActionNotice(
+        `متن پیام پیگیری برای ولی «${alert.studentName}» در کلیپ‌بورد کپی شد (آماده ارسال در ایتا، بله و شاد).`
+      );
+      return true;
+    }
+    setActionNotice(msgRes.errorFa ?? 'امکان ارسال پیام به ولی فراهم نشد.');
+    return false;
+  };
+
   const tabs: Array<{ id: AnalyticsTabId; label: string; icon: React.ReactNode }> = [
     { id: 'overview', label: 'یافته‌های هوشمند و نمودارها', icon: <BarChart3 className="w-4 h-4" /> },
+    {
+      id: 'watchlist',
+      label: `فهرست پایش و هشدار زودهنگام (${toPersianDigits(report.riskSummary.totalAtRisk)})`,
+      icon: <ShieldAlert className="w-4 h-4" />,
+    },
     {
       id: 'remedial',
       label: `کلاس‌های تقویتی هوشمند (${toPersianDigits(remedialPlans.length)})`,
@@ -361,12 +453,25 @@ export const SmartAnalyticsPage: React.FC = () => {
                 {toPersianDigits(report.overallHomeworkRatePercent)}٪
               </div>
             </div>
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-              <div className="text-xs text-slate-500 dark:text-slate-400">پیشنهاد کلاس تقویتی</div>
-              <div className="text-2xl font-extrabold text-amber-700 dark:text-amber-400 tabular-nums mt-1">
-                {toPersianDigits(report.remedialRecommendations.length)} <span className="text-xs font-normal text-slate-500">مورد</span>
+            <button
+              type="button"
+              onClick={() => setActiveTab('watchlist')}
+              className="rounded-xl border border-rose-200 dark:border-rose-800/80 bg-white dark:bg-slate-900 hover:bg-rose-50/40 dark:hover:bg-rose-950/20 p-4 text-right transition-colors"
+            >
+              <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center justify-between gap-2">
+                <span>دانش‌آموزان در فهرست پایش</span>
+                <ShieldAlert className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
               </div>
-            </div>
+              <div className="text-2xl font-extrabold text-rose-700 dark:text-rose-400 tabular-nums mt-1">
+                {toPersianDigits(report.riskSummary.totalAtRisk)}{' '}
+                <span className="text-xs font-normal text-slate-500">نفر</span>
+              </div>
+              <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                قرمز: {toPersianDigits(report.riskSummary.redCount)} · نارنجی:{' '}
+                {toPersianDigits(report.riskSummary.orangeCount)} · زرد:{' '}
+                {toPersianDigits(report.riskSummary.yellowCount)}
+              </div>
+            </button>
           </div>
 
           {/* Executive Smart Insights */}
@@ -484,6 +589,19 @@ export const SmartAnalyticsPage: React.FC = () => {
               value: pt.avgGradeOutOf20,
             }))}
             valueFormatter={(v) => toPersianDigits(v)}
+          />
+        </div>
+      )}
+
+      {/* Tab: Early Warning Watchlist */}
+      {resolvedTab === 'watchlist' && (
+        <div className="no-print">
+          <EarlyWarningWatchlistPanel
+            alerts={report.riskAlerts}
+            summary={report.riskSummary}
+            todayJalali={todayJalali}
+            onReferToCounselor={handleReferToCounselor}
+            onSendMessageToParent={handleSendRiskMessageToParent}
           />
         </div>
       )}

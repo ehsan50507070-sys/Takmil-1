@@ -1,10 +1,13 @@
 // Step 3-C: Two-Layer Auto Column Matcher (Persian/SIDA Synonym Dictionary + 10-Sample Pattern Recognition)
 import {
+  normalizePersianText,
+  toNormalizedPersianKey as toNormalizedHeaderKey,
+} from '../../lib/persianNormalizer';
+import {
   normalizeGradeScore,
   normalizeIranianMobile,
   normalizeIranianNationalId,
   normalizeJalaliDateInput,
-  toNormalizedHeaderKey,
 } from './iranianValidators';
 import type {
   ColumnMatchConfidence,
@@ -310,6 +313,7 @@ const FIELD_SYNONYMS: Record<SmartImportFieldKey, string[]> = {
   ],
   parentMobile: [
     'موبایل ولی',
+    'تلفن ولی',
     'تلفن همراه ولی',
     'موبایل پدر',
     'تلفن پدر',
@@ -328,6 +332,7 @@ const FIELD_SYNONYMS: Record<SmartImportFieldKey, string[]> = {
     'نام کلاس',
     'شعبه کلاس',
     'کلاس / شعبه',
+    'پایه و کلاس',
     'کلاس بندی',
     'classname',
     'class',
@@ -403,7 +408,10 @@ export function detectColumnCellPattern(samples: string[]): {
   pattern: DetectedCellPattern;
   matchRatio: number;
 } {
-  const nonEmpty = samples.map((s) => s.trim()).filter(Boolean).slice(0, 10);
+  const nonEmpty = samples
+    .map((s) => normalizePersianText(s))
+    .filter(Boolean)
+    .slice(0, 10);
   if (nonEmpty.length === 0) {
     return { pattern: 'empty', matchRatio: 0 };
   }
@@ -498,10 +506,10 @@ export function autoMatchColumns(
   }> = [];
 
   for (let colIdx = 0; colIdx < headers.length; colIdx++) {
-    const headerLabel = headers[colIdx]?.trim() || `ستون ${colIdx + 1}`;
+    const headerLabel = normalizePersianText(headers[colIdx]) || `ستون ${colIdx + 1}`;
     const samples: string[] = [];
     for (let r = 0; r < dataRows.length && samples.length < 10; r++) {
-      const cell = (dataRows[r]?.[colIdx] ?? '').trim();
+      const cell = normalizePersianText(dataRows[r]?.[colIdx] ?? '');
       if (cell) samples.push(cell);
     }
 

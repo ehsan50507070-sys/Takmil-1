@@ -101,9 +101,12 @@ export const QuickClassSessionModal: React.FC<QuickClassSessionModalProps> = ({
                 students={qs.filteredStudents}
                 drafts={qs.drafts}
                 healthProfileByStudentId={qs.healthProfileByStudentId}
+                evaluationMode={qs.evaluationMode}
                 disabled={qs.isViewingArchivedYear}
                 onAttendanceChange={qs.setAttendance}
                 onScoreChange={qs.setScore}
+                onDescriptiveLevelChange={qs.setDescriptiveLevel}
+                onDescriptiveFeedbackChange={qs.setDescriptiveFeedback}
                 onHomeworkChange={qs.setHomework}
                 onDisciplineChange={qs.setDiscipline}
                 onDisciplineNoteChange={qs.setDisciplineNote}
@@ -120,9 +123,12 @@ export const QuickClassSessionModal: React.FC<QuickClassSessionModalProps> = ({
                       student={st}
                       draft={draft}
                       healthProfile={qs.healthProfileByStudentId.get(st.id)}
+                      evaluationMode={qs.evaluationMode}
                       disabled={qs.isViewingArchivedYear}
                       onAttendanceChange={(status) => qs.setAttendance(st.id, status)}
                       onScoreChange={(val) => qs.setScore(st.id, val)}
+                      onDescriptiveLevelChange={(lvl) => qs.setDescriptiveLevel(st.id, lvl)}
+                      onDescriptiveFeedbackChange={(fb) => qs.setDescriptiveFeedback(st.id, fb)}
                       onHomeworkChange={(hw) => qs.setHomework(st.id, hw)}
                       onDisciplineChange={(kind) => qs.setDiscipline(st.id, kind)}
                       onDisciplineNoteChange={(note) => qs.setDisciplineNote(st.id, note)}
@@ -145,7 +151,8 @@ export const QuickClassSessionModal: React.FC<QuickClassSessionModalProps> = ({
             ) : (
               <span>
                 آماده ثبت: {toPersianDigits(qs.pendingCounts.attendance)} حضور ·{' '}
-                {toPersianDigits(qs.pendingCounts.scores)} نمره ·{' '}
+                {toPersianDigits(qs.pendingCounts.scores)}{' '}
+                {qs.evaluationMode === 'descriptive' ? 'ارزشیابی توصیفی' : 'نمره'} ·{' '}
                 {toPersianDigits(qs.pendingCounts.homework)} تکلیف ·{' '}
                 {toPersianDigits(qs.pendingCounts.discipline)} مورد انضباطی
               </span>

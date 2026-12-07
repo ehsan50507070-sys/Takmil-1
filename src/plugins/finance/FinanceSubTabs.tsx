@@ -33,7 +33,10 @@ import type {
   FinanceStudentLedger,
   RoleId,
   Student,
+  TuitionCheck,
 } from '../../types/domain';
+import { StructuredDiscountEditor } from './components/StructuredDiscountEditor';
+export { FinanceChecksTab } from './components/FinanceChecksTab';
 import {
   applyPaymentToLedger,
   buildDebtorReminderMessenger,
@@ -130,6 +133,11 @@ export const FinanceOverviewTab: React.FC<{
           </div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
             از این میزان {formatToman(kpis.overdueTotalToman)} سررسیدشده است
+            {kpis.pendingChecksTotalToman > 0 && (
+              <span className="block text-sky-700 dark:text-sky-400 font-semibold mt-0.5">
+                چک در انتظار وصول: {formatToman(kpis.pendingChecksTotalToman)}
+              </span>
+            )}
           </div>
         </div>
 
@@ -340,6 +348,29 @@ export const FinanceSetupTab: React.FC<{
     );
   };
 
+  const handleRemoveDiscount = (discountId: string) => {
+    if (!selectedLedger || !canEditPlans) return;
+    const existingSummary = computeLedgerSummary(selectedLedger, todayJalali);
+    const nextDiscounts = selectedLedger.discounts.filter((d) => d.id !== discountId);
+    const tempLedger: FinanceStudentLedger = { ...selectedLedger, discounts: nextDiscounts };
+    const nextSummary = computeLedgerSummary(tempLedger, todayJalali);
+    const regenerated = generateInstallmentSchedule({
+      studentId: selectedLedger.studentId,
+      netTuitionToman: Math.max(0, nextSummary.grossTuitionAndExtrasToman - nextSummary.totalDiscountToman),
+      installmentsCount: selectedLedger.installments.length || installmentCountInput,
+      todayJalali,
+      existingPaidToman: existingSummary.tuitionPaidToman,
+    });
+    const res = onSaveLedger({
+      ...tempLedger,
+      installments: regenerated,
+      updatedAt: new Date().toISOString(),
+    });
+    setNotice(
+      res.ok ? 'تخفیف انتخاب‌شده حذف و مبلغ نهایی شهریه به‌روزرسانی شد.' : (res.errorFa ?? 'خطا در حذف تخفیف.')
+    );
+  };
+
   const handleCreateTripFee = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!tripTitle.trim()) return;
@@ -505,98 +536,20 @@ export const FinanceSetupTab: React.FC<{
             </div>
 
             {selectedLedger && (
-              <>
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      نوع تخفیف
-                    </label>
-                    <select
-                      disabled={!canEditPlans}
-                      value={discountType}
-                      onChange={(e) => setDiscountType(e.target.value as FinanceDiscountType)}
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-slate-100 disabled:opacity-60"
-                    >
-                      {Object.entries(DISCOUNT_TYPE_LABELS).map(([k, label]) => (
-                        <option key={k} value={k}>
-                          {label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      نحوه محاسبه
-                    </label>
-                    <select
-                      disabled={!canEditPlans}
-                      value={discountMode}
-                      onChange={(e) => setDiscountMode(e.target.value as FinanceDiscountMode)}
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-slate-100 disabled:opacity-60"
-                    >
-                      <option value="percent">درصدی (٪)</option>
-                      <option value="fixed">مبلغ ثابت (تومان)</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      {discountMode === 'percent' ? 'درصد تخفیف (۰ تا ۱۰۰)' : 'مبلغ تخفیف (تومان)'}
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      disabled={!canEditPlans}
-                      value={discountValue}
-                      onChange={(e) => setDiscountValue(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-slate-100 tabular-nums disabled:opacity-60"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      تعداد اقساط (۱ تا ۱۰)
-                    </label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={10}
-                      disabled={!canEditPlans}
-                      value={installmentCountInput}
-                      onChange={(e) =>
-                        setInstallmentCountInput(Math.max(1, Math.min(10, Number(e.target.value) || 6)))
-                      }
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-slate-100 tabular-nums disabled:opacity-60"
-                    />
-                  </div>
-                </div>
-
-                <div className="rounded-lg bg-slate-50 dark:bg-slate-800/60 p-3 space-y-1">
-                  <div className="flex justify-between">
-                    <span className="text-slate-500">تخفیف‌های فعلی پرونده:</span>
-                    <strong className="text-emerald-700 dark:text-emerald-400 tabular-nums">
-                      {formatToman(computeLedgerSummary(selectedLedger, todayJalali).totalDiscountToman)}
-                    </strong>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-500">تعداد اقساط فعلی:</span>
-                    <strong className="tabular-nums">
-                      {toPersianDigits(selectedLedger.installments.length)} قسط
-                    </strong>
-                  </div>
-                </div>
-
-                {canEditPlans && (
-                  <button
-                    type="button"
-                    onClick={handleApplyDiscountAndRegenerate}
-                    className="w-full rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 font-bold transition-colors"
-                  >
-                    اعمال تخفیف و تولید مجدد جدول اقساط شمسی
-                  </button>
-                )}
-              </>
+              <StructuredDiscountEditor
+                ledger={selectedLedger}
+                canEditPlans={canEditPlans}
+                discountType={discountType}
+                discountMode={discountMode}
+                discountValue={discountValue}
+                installmentCountInput={installmentCountInput}
+                onDiscountTypeChange={setDiscountType}
+                onDiscountModeChange={setDiscountMode}
+                onDiscountValueChange={setDiscountValue}
+                onInstallmentCountChange={setInstallmentCountInput}
+                onRemoveDiscount={handleRemoveDiscount}
+                onApplyDiscountAndRegenerate={handleApplyDiscountAndRegenerate}
+              />
             )}
           </div>
         </div>
@@ -676,6 +629,7 @@ export const FinanceLedgersTab: React.FC<{
   classes: ClassRoom[];
   ledgers: FinanceStudentLedger[];
   payments: FinancePaymentRecord[];
+  checks?: TuitionCheck[];
   onRecordPayment: (params: {
     payment: FinancePaymentRecord;
     updatedLedger: FinanceStudentLedger;
@@ -695,6 +649,7 @@ export const FinanceLedgersTab: React.FC<{
   classes,
   ledgers,
   payments,
+  checks = [],
   onRecordPayment,
   onDeletePayment,
   onPrintReceipt,
@@ -726,7 +681,7 @@ export const FinanceLedgersTab: React.FC<{
       .map((ledger) => {
         const student = studentMap.get(ledger.studentId);
         const classRoom = classMap.get(ledger.classId);
-        const summary = computeLedgerSummary(ledger, todayJalali);
+        const summary = computeLedgerSummary(ledger, todayJalali, checks);
         return { ledger, student, classRoom, summary };
       })
       .filter((row) => {
@@ -739,7 +694,7 @@ export const FinanceLedgersTab: React.FC<{
         }
         return true;
       });
-  }, [ledgers, studentMap, classMap, todayJalali, classFilter, statusFilter, searchQuery]);
+  }, [ledgers, checks, studentMap, classMap, todayJalali, classFilter, statusFilter, searchQuery]);
 
   const openPaymentModal = (ledger: FinanceStudentLedger) => {
     const firstUnpaid = ledger.installments.find((i) => i.paidAmountToman < i.amountToman);
@@ -928,10 +883,20 @@ export const FinanceLedgersTab: React.FC<{
                       {formatToman(summary.totalExpectedToman)}
                     </td>
                     <td className="py-3 px-3 font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                      {formatToman(summary.totalPaidToman)}
+                      <div>{formatToman(summary.totalPaidToman)}</div>
+                      {summary.clearedChecksToman > 0 && (
+                        <div className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                          شامل {formatToman(summary.clearedChecksToman)} چک وصول‌شده
+                        </div>
+                      )}
                     </td>
                     <td className="py-3 px-3 font-bold text-slate-900 dark:text-slate-100 tabular-nums">
-                      {formatToman(summary.totalRemainingToman)}
+                      <div>{formatToman(summary.totalRemainingToman)}</div>
+                      {summary.pendingChecksToman > 0 && (
+                        <div className="text-[10px] font-semibold text-sky-700 dark:text-sky-400">
+                          در انتظار وصول (چک): {formatToman(summary.pendingChecksToman)}
+                        </div>
+                      )}
                     </td>
                     <td className="py-3 px-3">
                       {summary.overallStatus === 'settled' ? (

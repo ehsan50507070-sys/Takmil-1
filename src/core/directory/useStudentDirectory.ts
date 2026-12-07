@@ -1,6 +1,6 @@
-// Sub-hook for Student Directory CRUD, Filtering, Pagination & Mid-Year Transfer
+// Sub-hook for Student Directory CRUD, Deferred Search Filtering, Pagination & Mid-Year Transfer
 import type React from 'react';
-import { useMemo, useState } from 'react';
+import { useCallback, useDeferredValue, useMemo, useState } from 'react';
 import { toAsciiDigits } from '../../lib/digits';
 import type { ClassRoom, Student } from '../../types/domain';
 import {
@@ -40,9 +40,9 @@ export function useStudentDirectory(params: UseStudentDirectoryParams) {
     showToast,
   } = params;
 
-  const [studentClassFilter, setStudentClassFilter] = useState<string>('all');
-  const [studentSearch, setStudentSearch] = useState<string>('');
-  const [showArchived, setShowArchived] = useState<boolean>(false);
+  const [studentClassFilter, setStudentClassFilterState] = useState<string>('all');
+  const [studentSearch, setStudentSearchState] = useState<string>('');
+  const [showArchived, setShowArchivedState] = useState<boolean>(false);
   const [studentModalOpen, setStudentModalOpen] = useState<boolean>(false);
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
   const [newlyCreatedCreds, setNewlyCreatedCreds] = useState<NewlyCreatedStudentCreds | null>(null);
@@ -61,16 +61,30 @@ export function useStudentDirectory(params: UseStudentDirectoryParams) {
   const [transferTargetClassId, setTransferTargetClassId] = useState<string>('');
   const [transferReason, setTransferReason] = useState<string>('');
 
-  const activeStudentsCount = useMemo(() => students.filter((s) => s.active).length, [students]);
-  const archivedStudentsCount = useMemo(() => students.filter((s) => !s.active).length, [students]);
+  // Defer heavy search string so typing stays 60fps even with 15,000+ students
+  const deferredStudentSearch = useDeferredValue(studentSearch);
+
+  // Single-pass count of active vs archived students
+  const { activeStudentsCount, archivedStudentsCount } = useMemo(() => {
+    let activeCount = 0;
+    let archivedCount = 0;
+    for (let i = 0; i < students.length; i++) {
+      if (students[i].active) activeCount++;
+      else archivedCount++;
+    }
+    return { activeStudentsCount: activeCount, archivedStudentsCount: archivedCount };
+  }, [students]);
 
   const filteredStudents = useMemo(() => {
-    const q = studentSearch.trim();
-    const qAscii = toAsciiDigits(q);
+    const q = deferredStudentSearch.trim();
+    const qAscii = q ? toAsciiDigits(q) : '';
+    const hasQuery = q.length > 0;
+    const filterByClass = studentClassFilter !== 'all';
+
     return students.filter((s) => {
       if (showArchived ? s.active : !s.active) return false;
-      if (studentClassFilter !== 'all' && s.classId !== studentClassFilter) return false;
-      if (!q) return true;
+      if (filterByClass && s.classId !== studentClassFilter) return false;
+      if (!hasQuery) return true;
       return (
         s.fullName.includes(q) ||
         s.parentName.includes(q) ||
@@ -79,9 +93,34 @@ export function useStudentDirectory(params: UseStudentDirectoryParams) {
         s.parentMobile.includes(qAscii)
       );
     });
-  }, [students, showArchived, studentClassFilter, studentSearch]);
+  }, [students, showArchived, studentClassFilter, deferredStudentSearch]);
 
   const studentsPagination = usePagination(filteredStudents, 25);
+  const { resetPage } = studentsPagination;
+
+  const setStudentClassFilter = useCallback(
+    (nextClassId: string) => {
+      setStudentClassFilterState(nextClassId);
+      resetPage();
+    },
+    [resetPage]
+  );
+
+  const setStudentSearch = useCallback(
+    (nextQuery: string) => {
+      setStudentSearchState(nextQuery);
+      resetPage();
+    },
+    [resetPage]
+  );
+
+  const setShowArchived = useCallback(
+    (nextArchived: boolean) => {
+      setShowArchivedState(nextArchived);
+      resetPage();
+    },
+    [resetPage]
+  );
 
   const openAddStudentModal = () => {
     setEditingStudent(null);
@@ -111,9 +150,13 @@ export function useStudentDirectory(params: UseStudentDirectoryParams) {
 
   const handleSaveStudent = async (e: React.FormEvent) => {
     e.preventDefault();
-    const existingNatIds = students
-      .filter((s) => !editingStudent || s.id !== editingStudent.id)
-      .map((s) => s.nationalId);
+    const existingNatIds: string[] = [];
+    for (let i = 0; i < students.length; i++) {
+      const s = students[i];
+      if (!editingStudent || s.id !== editingStudent.id) {
+        existingNatIds.push(s.nationalId);
+      }
+    }
     const validation = validateStudentFormInput(
       {
         fullName: stFullName,

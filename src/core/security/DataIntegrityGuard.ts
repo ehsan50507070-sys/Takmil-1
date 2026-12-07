@@ -89,6 +89,7 @@ export const COLLECTION_LABELS_FA: Partial<Record<CollectionName, string>> = {
   student_health_profiles: 'پرونده سلامت دانش‌آموزان',
   health_screening_records: 'پایش رشد و سنجش سالانه سلامت',
   clinic_visit_records: 'دفترچه مراجعات اتاق بهداشت',
+  tuition_checks: 'چک‌های صیادی و اقساط شهریه',
 };
 
 export function getCollectionLabelFa(collection: CollectionName): string {

@@ -25,6 +25,7 @@ export const financeManifest: PluginManifest = {
     'finance_student_ledgers',
     'finance_payments',
     'finance_expenses',
+    'tuition_checks',
   ],
   implemented: true,
   component: FinancePage,

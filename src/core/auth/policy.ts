@@ -768,7 +768,8 @@ export function authorizeMutation(
       collection === 'admission_grade_capacities' ||
       collection === 'student_health_profiles' ||
       collection === 'health_screening_records' ||
-      collection === 'clinic_visit_records'
+      collection === 'clinic_visit_records' ||
+      collection === 'tuition_checks'
     ) {
       return {
         allowed: false,
@@ -1450,6 +1451,22 @@ export function authorizeMutation(
       }
       const exp = meta.record as FinanceExpenseRecord | undefined;
       void exp;
+      return { allowed: true };
+    }
+
+    case 'tuition_checks': {
+      if (!roleDef.canRecordFinancePayments && !roleDef.canManageFinanceFull) {
+        return {
+          allowed: false,
+          reasonFa: 'شما مجوز ثبت یا تغییر وضعیت چک‌های صیادی شهریه را ندارید.',
+        };
+      }
+      if (action === 'delete' && !roleDef.canManageFinanceFull) {
+        return {
+          allowed: false,
+          reasonFa: 'حذف سابقه چک صیادی صرفاً در اختیار مدیر مدرسه یا مدیر کل است.',
+        };
+      }
       return { allowed: true };
     }
 

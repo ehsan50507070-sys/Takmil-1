@@ -1,7 +1,7 @@
 // Modal 3: Add / Edit ClassRoom
 import React from 'react';
 import { X } from 'lucide-react';
-import type { ClassRoom, Teacher } from '../../../types/domain';
+import type { ClassRoom, EvaluationMode, Teacher } from '../../../types/domain';
 import { GRADE_OPTIONS } from '../directoryHelpers';
 
 interface ClassFormModalProps {
@@ -24,6 +24,8 @@ interface ClassFormModalProps {
   onChangeClsCapacity: (v: string) => void;
   clsHomeroomTeacherId: string;
   onChangeClsHomeroomTeacherId: (v: string) => void;
+  clsEvaluationMode: EvaluationMode;
+  onChangeClsEvaluationMode: (v: EvaluationMode) => void;
   onSubmit: (e: React.FormEvent) => void;
 }
 
@@ -47,6 +49,8 @@ export const ClassFormModal: React.FC<ClassFormModalProps> = ({
   onChangeClsCapacity,
   clsHomeroomTeacherId,
   onChangeClsHomeroomTeacherId,
+  clsEvaluationMode,
+  onChangeClsEvaluationMode,
   onSubmit,
 }) => {
   if (!open) return null;
@@ -216,6 +220,47 @@ export const ClassFormModal: React.FC<ClassFormModalProps> = ({
                 ))}
               </select>
             </div>
+          </div>
+
+          <div className="space-y-1.5 pt-1">
+            <span className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
+              نظام ارزشیابی کلاس
+            </span>
+            <div
+              role="group"
+              aria-label="انتخاب نظام ارزشیابی کلاس"
+              className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+            >
+              <button
+                type="button"
+                aria-pressed={clsEvaluationMode === 'descriptive'}
+                onClick={() => onChangeClsEvaluationMode('descriptive')}
+                className={`min-h-[40px] px-3 rounded-lg text-xs font-bold transition-colors whitespace-nowrap ${
+                  clsEvaluationMode === 'descriptive'
+                    ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                توصیفی (دوره ابتدایی)
+              </button>
+              <button
+                type="button"
+                aria-pressed={clsEvaluationMode === 'numeric'}
+                onClick={() => onChangeClsEvaluationMode('numeric')}
+                className={`min-h-[40px] px-3 rounded-lg text-xs font-bold transition-colors whitespace-nowrap ${
+                  clsEvaluationMode === 'numeric'
+                    ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                عددی (۰ تا ۲۰)
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              {clsEvaluationMode === 'descriptive'
+                ? 'ثبت ۴ سطح استاندارد آموزش و پرورش، بازخورد تشریحی معلم و کارنامه ابتدایی بدون معدل عددی.'
+                : 'ثبت نمره عددی ۰ تا ۲۰ همراه با محاسبه معدل، روند نمره و کارنامه عددی/ترکیبی.'}
+            </p>
           </div>
 
           <div className="flex items-center justify-end gap-2 pt-2">

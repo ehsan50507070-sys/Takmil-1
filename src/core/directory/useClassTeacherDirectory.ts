@@ -4,11 +4,13 @@ import { useState } from 'react';
 import { toAsciiDigits } from '../../lib/digits';
 import type {
   ClassRoom,
+  EvaluationMode,
   PeriodNumber,
   PersianWeekdayIndex,
   ScheduleSlot,
   Teacher,
 } from '../../types/domain';
+import { resolveClassEvaluationMode } from '../../plugins/gradebook/gradebookHelpers';
 import type { MutationResult } from '../data/slices/types';
 import { validateClassFormInput, validateTeacherFormInput } from '../validation/validators';
 
@@ -43,6 +45,7 @@ export function useClassTeacherDirectory(params: UseClassTeacherDirectoryParams)
   const [clsRoomCode, setClsRoomCode] = useState('');
   const [clsCapacity, setClsCapacity] = useState('24');
   const [clsHomeroomTeacherId, setClsHomeroomTeacherId] = useState('');
+  const [clsEvaluationMode, setClsEvaluationMode] = useState<EvaluationMode>('descriptive');
   const [clsErrors, setClsErrors] = useState<string[]>([]);
 
   // Teachers Modal State
@@ -66,6 +69,7 @@ export function useClassTeacherDirectory(params: UseClassTeacherDirectoryParams)
     setClsRoomCode(`${activeSchoolId.replace(/\D/g, '') || '1'}0${classes.length + 2}`);
     setClsCapacity('24');
     setClsHomeroomTeacherId(teachers[0]?.id ?? '');
+    setClsEvaluationMode('descriptive');
     setClsErrors([]);
     setClassModalOpen(true);
   };
@@ -79,6 +83,7 @@ export function useClassTeacherDirectory(params: UseClassTeacherDirectoryParams)
     setClsRoomCode(cls.roomCode);
     setClsCapacity(String(cls.capacity));
     setClsHomeroomTeacherId(cls.homeroomTeacherId);
+    setClsEvaluationMode(resolveClassEvaluationMode(cls));
     setClsErrors([]);
     setClassModalOpen(true);
   };
@@ -93,6 +98,7 @@ export function useClassTeacherDirectory(params: UseClassTeacherDirectoryParams)
       homeroomTeacherId: clsHomeroomTeacherId,
       capacity: Number(toAsciiDigits(clsCapacity)),
       roomCode: clsRoomCode,
+      evaluationMode: clsEvaluationMode,
     });
     if (!validation.valid || !validation.data) {
       setClsErrors(validation.errors);
@@ -109,6 +115,7 @@ export function useClassTeacherDirectory(params: UseClassTeacherDirectoryParams)
       homeroomTeacherId: validation.data.homeroomTeacherId,
       capacity: validation.data.capacity,
       roomCode: validation.data.roomCode,
+      evaluationMode: validation.data.evaluationMode ?? clsEvaluationMode,
     };
 
     const res = await upsertClassRoom(record);
@@ -249,6 +256,8 @@ export function useClassTeacherDirectory(params: UseClassTeacherDirectoryParams)
     setClsCapacity,
     clsHomeroomTeacherId,
     setClsHomeroomTeacherId,
+    clsEvaluationMode,
+    setClsEvaluationMode,
     clsErrors,
     openAddClassModal,
     openEditClassModal,

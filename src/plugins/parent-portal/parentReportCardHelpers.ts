@@ -3,6 +3,7 @@
 import { toPersianDigits } from '../../lib/digits';
 import type {
   DescriptiveLevel,
+  EvaluationMode,
   GradebookEntry,
   GradebookWeightConfig,
   HomeworkAssignment,
@@ -13,9 +14,13 @@ import type {
   StudentAttendanceRecord,
 } from '../../types/domain';
 import {
+  computeDescriptiveDistribution,
   computeSmartContinuousScore,
   DEFAULT_GRADEBOOK_WEIGHTS,
+  descriptiveLevelToNumericEquivalent,
+  generateElementaryDescriptiveFeedback,
   scoreToDescriptiveLevel,
+  type DescriptiveDistributionSummary,
 } from '../gradebook/gradebookHelpers';
 import { classifyTrendDelta, type ProgressTrendTone } from './parentPortalHelpers';
 
@@ -98,6 +103,8 @@ export interface ComprehensiveSubjectRow {
   subject: string;
   /** All 9 months mapped to 0..20 scores */
   monthScores: Record<JalaliAcademicMonth, number>;
+  /** All 9 months mapped to Ministry descriptive levels (preserves direct descriptive entries) */
+  monthLevels: Record<JalaliAcademicMonth, DescriptiveLevel>;
   /** Tracks which months have direct teacher-recorded gradebook entries */
   liveMonths: Partial<Record<JalaliAcademicMonth, boolean>>;
   /** Live or derived Smart Continuous score for the active month/period */
@@ -111,6 +118,9 @@ export interface ComprehensiveSubjectRow {
   term1Average: number;
   term2Average: number;
   fullYearAverage: number;
+  term1Level: DescriptiveLevel;
+  term2Level: DescriptiveLevel;
+  fullYearLevel: DescriptiveLevel;
   term1Delta: number;
   term2Delta: number;
   termComparisonDelta: number; // term2Average - term1Average
@@ -119,6 +129,7 @@ export interface ComprehensiveSubjectRow {
   activeLevel: DescriptiveLevel;
   activeDelta: number;
   activeTrendTone: ProgressTrendTone;
+  qualitativeTrendFa: string;
   teacherFeedback: string;
   /** Best matching gradebook entry ID (for pre-filling grade objections) */
   appealGradeEntryId: string;
@@ -144,6 +155,7 @@ export interface ReportCardKpiSummary {
 }
 
 export interface ComprehensiveParentReport {
+  evaluationMode: EvaluationMode;
   timeframe: ReportTimeframe;
   selectedMonth: JalaliAcademicMonth;
   selectedSubject: string; // 'ALL' or subject name
@@ -153,6 +165,7 @@ export interface ComprehensiveParentReport {
   allSubjectRows: ComprehensiveSubjectRow[];
   visibleSubjectRows: ComprehensiveSubjectRow[];
   kpis: ReportCardKpiSummary;
+  descriptiveDistribution: DescriptiveDistributionSummary;
   overallTrendSeries: SubjectChartSeries;
   subjectCharts: SubjectChartSeries[];
   descriptiveSummaryFa: string;
@@ -229,6 +242,7 @@ function buildNineMonthCurve(params: {
   examAvgForSubject: number | null;
 }): {
   monthScores: Record<JalaliAcademicMonth, number>;
+  monthLevels: Record<JalaliAcademicMonth, DescriptiveLevel>;
   liveMonths: Partial<Record<JalaliAcademicMonth, boolean>>;
 } {
   const { studentId, subject, studentBaseline, liveEntriesByMonth, examAvgForSubject } = params;
@@ -239,7 +253,13 @@ function buildNineMonthCurve(params: {
   const patternType = seed % 4; // 0: steady growth, 1: strong consistent, 2: dip then recovery, 3: slight mid-year dip then finish strong
 
   const liveNums = Array.from(liveEntriesByMonth.values())
-    .map((e) => e.numericScore)
+    .map((e) =>
+      typeof e.numericScore === 'number'
+        ? e.numericScore
+        : e.descriptiveLevel
+          ? descriptiveLevelToNumericEquivalent(e.descriptiveLevel)
+          : null
+    )
     .filter((n): n is number => typeof n === 'number');
 
   const anchorScore =
@@ -259,21 +279,28 @@ function buildNineMonthCurve(params: {
   const pattern = trajectories[patternType];
 
   const monthScores = {} as Record<JalaliAcademicMonth, number>;
+  const monthLevels = {} as Record<JalaliAcademicMonth, DescriptiveLevel>;
   const liveMonths: Partial<Record<JalaliAcademicMonth, boolean>> = {};
 
   ALL_ACADEMIC_MONTHS.forEach((month, idx) => {
     const live = liveEntriesByMonth.get(month);
     if (live && typeof live.numericScore === 'number') {
       monthScores[month] = round2(live.numericScore);
+      monthLevels[month] = live.descriptiveLevel ?? scoreToDescriptiveLevel(live.numericScore);
+      liveMonths[month] = true;
+    } else if (live && live.descriptiveLevel) {
+      monthScores[month] = descriptiveLevelToNumericEquivalent(live.descriptiveLevel);
+      monthLevels[month] = live.descriptiveLevel;
       liveMonths[month] = true;
     } else {
       const microWave = (((seed >> (idx % 8)) % 3) - 1) * 0.25;
       const derived = clamp20(anchorScore + pattern[idx] + microWave);
       monthScores[month] = derived;
+      monthLevels[month] = scoreToDescriptiveLevel(derived);
     }
   });
 
-  return { monthScores, liveMonths };
+  return { monthScores, monthLevels, liveMonths };
 }
 
 /**
@@ -332,16 +359,65 @@ export function generateComprehensiveDescriptiveSummary(params: {
   selectedSubject: string;
   rows: ComprehensiveSubjectRow[];
   kpis: ReportCardKpiSummary;
+  evaluationMode?: EvaluationMode;
+  descriptiveDistribution?: DescriptiveDistributionSummary;
 }): string {
-  const { studentName, timeframe, selectedMonth, selectedSubject, rows, kpis } = params;
+  const {
+    studentName,
+    timeframe,
+    selectedMonth,
+    selectedSubject,
+    rows,
+    kpis,
+    evaluationMode = 'numeric',
+    descriptiveDistribution,
+  } = params;
   if (rows.length === 0) {
     return `هنوز ارزشیابی ثبت‌شده‌ای برای ${studentName} در بازه انتخاب‌شده وجود ندارد.`;
   }
 
   const tfLabel = getTimeframeDisplayLabel(timeframe, selectedMonth);
-  const gpaFa = toPersianDigits(kpis.primaryGpaValue.toFixed(2));
   const attFa = toPersianDigits(kpis.attendanceRatePercent);
   const hwFa = toPersianDigits(kpis.homeworkCompletionPercent);
+
+  // Score-free elementary Ministry descriptive summary (zero numeric GPA or 0-20 mentions)
+  if (evaluationMode === 'descriptive') {
+    const dist =
+      descriptiveDistribution ?? computeDescriptiveDistribution(rows.map((r) => r.activeLevel));
+
+    if (selectedSubject !== 'ALL' && rows.length === 1) {
+      const row = rows[0];
+      return `در ارزشیابی توصیفی بازه «${tfLabel}»، سطح عملکرد ${studentName} در درس «${row.subject}» «${row.activeLevel}» با روند «${row.qualitativeTrendFa}» ارزیابی شده است. نرخ حضور کلاسی ${attFa}٪ و مشارکت در تکالیف ${hwFa}٪ ثبت گردیده است. ${row.teacherFeedback}`;
+    }
+
+    const strongSubjects = rows
+      .filter((r) => r.activeLevel === 'خیلی خوب')
+      .slice(0, 3)
+      .map((r) => `«${r.subject}»`);
+    const supportSubjects = rows
+      .filter(
+        (r) =>
+          r.activeLevel === 'قابل قبول' ||
+          r.activeLevel === 'نیاز به تلاش بیشتر' ||
+          r.activeTrendTone === 'declining'
+      )
+      .slice(0, 2)
+      .map((r) => `«${r.subject}»`);
+
+    const freqSummary = `از مجموع ${toPersianDigits(dist.total)} درس، ${toPersianDigits(dist.veryGoodCount)} درس در سطح «خیلی خوب» و ${toPersianDigits(dist.goodCount)} درس در سطح «خوب» ارزیابی شده است.`;
+    const strengthSentence =
+      strongSubjects.length > 0
+        ? `بیشترین تسلط و درخشش ایشان در دروس ${strongSubjects.join(' و ')} مشاهده می‌شود.`
+        : `تلاش پیوسته و مشارکت ایشان در فعالیت‌های کلاسی قابل تقدیر است.`;
+    const supportSentence =
+      supportSubjects.length > 0
+        ? `در دروس ${supportSubjects.join(' و ')} مرور منظم و تمرین بیشتر با همراهی خانواده پیشنهاد می‌شود.`
+        : `تداوم مطالعه هدفمند و حفظ روحیه پرسشگری برای تثبیت دستاوردها توصیه می‌گردد.`;
+
+    return `گزارش ارزشیابی توصیفی ${studentName} در بازه «${tfLabel}» با سطح غالب «${dist.dominantLevel}» تنظیم شده است. ${freqSummary} ${strengthSentence} نرخ حضور کلاسی ${attFa}٪ و مشارکت در تکالیف ${hwFa}٪ گزارش شده است. ${supportSentence}`;
+  }
+
+  const gpaFa = toPersianDigits(kpis.primaryGpaValue.toFixed(2));
 
   if (selectedSubject !== 'ALL' && rows.length === 1) {
     const row = rows[0];
@@ -404,6 +480,42 @@ export function formatSingleColumnReportForMessenger(params: {
 }): string {
   const { schoolName, studentName, className, academicYear, todayJalali, report, displayMode } =
     params;
+
+  if (report.evaluationMode === 'descriptive') {
+    const dist = report.descriptiveDistribution;
+    const lines: string[] = [
+      `کارنامه ارزشیابی توصیفی (دوره ابتدایی) — ${schoolName}`,
+      `سال تحصیلی: ${toPersianDigits(academicYear)}`,
+      `دانش‌آموز: ${studentName}`,
+      `کلاس: ${className || '—'}`,
+      `بازه گزارش: ${report.timeframeLabelFa}`,
+      `تاریخ صدور: ${toPersianDigits(todayJalali)}`,
+      '────────────────────',
+      `سطح غالب ارزشیابی: ${dist.dominantLevel}`,
+      `فراوانی سطوح: خیلی خوب (${toPersianDigits(dist.veryGoodCount)}) · خوب (${toPersianDigits(dist.goodCount)}) · قابل قبول (${toPersianDigits(dist.acceptableCount)}) · نیاز به تلاش (${toPersianDigits(dist.needsEffortCount)})`,
+      `نرخ حضور: ${toPersianDigits(report.kpis.attendanceRatePercent)}٪`,
+      `مشارکت در تکالیف: ${toPersianDigits(report.kpis.homeworkCompletionPercent)}٪`,
+      '────────────────────',
+      'نتایج توصیفی دروس:',
+    ];
+
+    report.visibleSubjectRows.forEach((row, idx) => {
+      lines.push(`${toPersianDigits(idx + 1)}. ${row.subject}: ${row.activeLevel}`);
+      if (report.timeframe === 'full_year') {
+        lines.push(
+          `   نوبت اول: ${row.term1Level} | نوبت دوم: ${row.term2Level} | روند: ${row.qualitativeTrendFa}`
+        );
+      } else {
+        lines.push(`   روند کیفی: ${row.qualitativeTrendFa}`);
+      }
+      if (row.teacherFeedback) {
+        lines.push(`   بازخورد معلم: ${row.teacherFeedback}`);
+      }
+    });
+
+    lines.push('────────────────────', 'جمع‌بندی و توصیه معلم:', report.descriptiveSummaryFa);
+    return lines.join('\n');
+  }
 
   const lines: string[] = [
     `کارنامه جامع تحصیلی — ${schoolName}`,
@@ -471,6 +583,7 @@ export function buildComprehensiveParentReport(params: {
   studentName: string;
   classId: string;
   schoolId: string;
+  evaluationMode?: EvaluationMode;
   timeframe: ReportTimeframe;
   selectedMonth: JalaliAcademicMonth;
   selectedSubject: string; // 'ALL' or subject name
@@ -487,6 +600,7 @@ export function buildComprehensiveParentReport(params: {
     studentName,
     classId,
     schoolId,
+    evaluationMode = 'numeric',
     timeframe,
     selectedMonth,
     selectedSubject,
@@ -524,9 +638,15 @@ export function buildComprehensiveParentReport(params: {
     }
   });
 
-  // Derive student's natural baseline from any live scores, else deterministic realistic baseline (16..18.75)
+  // Derive student's natural baseline from any live scores or descriptive levels
   const allLiveNumeric = studentEntries
-    .map((e) => e.numericScore)
+    .map((e) =>
+      typeof e.numericScore === 'number'
+        ? e.numericScore
+        : e.descriptiveLevel
+          ? descriptiveLevelToNumericEquivalent(e.descriptiveLevel)
+          : null
+    )
     .filter((n): n is number => typeof n === 'number');
   const studentBaseline =
     allLiveNumeric.length > 0
@@ -560,7 +680,7 @@ export function buildComprehensiveParentReport(params: {
         ? subjExamScores.reduce((a, b) => a + b, 0) / subjExamScores.length
         : null;
 
-    const { monthScores, liveMonths } = buildNineMonthCurve({
+    const { monthScores, monthLevels, liveMonths } = buildNineMonthCurve({
       studentId,
       subject,
       studentBaseline,
@@ -635,18 +755,48 @@ export function buildComprehensiveParentReport(params: {
     }
 
     const activeTrendTone = classifySubjectDelta(activeDelta);
-    const activeLevel =
-      timeframe === 'monthly' && activeMonthEntry?.descriptiveLevel
-        ? activeMonthEntry.descriptiveLevel
-        : scoreToDescriptiveLevel(activeScore);
+    const term1Level = scoreToDescriptiveLevel(term1Average);
+    const term2Level = scoreToDescriptiveLevel(term2Average);
+    const fullYearLevel = scoreToDescriptiveLevel(fullYearAverage);
 
-    const liveNote =
-      activeMonthEntry?.disciplinaryNote ||
-      subjEntries[subjEntries.length - 1]?.disciplinaryNote;
+    const activeLevel =
+      timeframe === 'monthly'
+        ? activeMonthEntry?.descriptiveLevel ?? monthLevels[selectedMonth]
+        : timeframe === 'term1'
+          ? term1Level
+          : timeframe === 'term2'
+            ? term2Level
+            : fullYearLevel;
+
+    const qualitativeTrendFa =
+      activeTrendTone === 'improving'
+        ? 'رشد کیفی'
+        : activeTrendTone === 'declining'
+          ? 'نیازمند تقویت'
+          : 'پایدار';
+
+    const latestDescriptiveFeedback = [...subjEntries]
+      .reverse()
+      .find((e) => e.descriptiveFeedback && e.descriptiveFeedback.trim().length > 0)
+      ?.descriptiveFeedback;
+    const liveFeedback =
+      activeMonthEntry?.descriptiveFeedback?.trim() ||
+      latestDescriptiveFeedback?.trim() ||
+      activeMonthEntry?.disciplinaryNote?.trim() ||
+      subjEntries[subjEntries.length - 1]?.disciplinaryNote?.trim();
+
     const teacherFeedback =
-      liveNote && liveNote.trim().length > 0
-        ? liveNote.trim()
-        : getDefaultSubjectFeedback(subject, activeScore, activeTrendTone);
+      liveFeedback && liveFeedback.length > 0
+        ? liveFeedback
+        : evaluationMode === 'descriptive'
+          ? generateElementaryDescriptiveFeedback({
+              studentName,
+              subject,
+              level: activeLevel,
+              attendanceRatePercent: breakdown.attendanceRatePercent,
+              homeworkCompletionPercent: breakdown.homeworkCompletionPercent,
+            })
+          : getDefaultSubjectFeedback(subject, activeScore, activeTrendTone);
 
     const appealEntry = liveByMonth.get(appealMonth) ?? subjEntries[subjEntries.length - 1];
     const appealGradeEntryId =
@@ -655,6 +805,7 @@ export function buildComprehensiveParentReport(params: {
     return {
       subject,
       monthScores,
+      monthLevels,
       liveMonths,
       continuousScore: round1(breakdown.finalScore),
       monthlyScore,
@@ -664,6 +815,9 @@ export function buildComprehensiveParentReport(params: {
       term1Average: round1(term1Average),
       term2Average: round1(term2Average),
       fullYearAverage: round1(fullYearAverage),
+      term1Level,
+      term2Level,
+      fullYearLevel,
       term1Delta,
       term2Delta,
       termComparisonDelta: round1(termComparisonDelta),
@@ -671,6 +825,7 @@ export function buildComprehensiveParentReport(params: {
       activeLevel,
       activeDelta,
       activeTrendTone,
+      qualitativeTrendFa,
       teacherFeedback,
       appealGradeEntryId,
       appealMonth,
@@ -960,6 +1115,10 @@ export function buildComprehensiveParentReport(params: {
     };
   })();
 
+  const descriptiveDistribution = computeDescriptiveDistribution(
+    visibleSubjectRows.map((r) => r.activeLevel)
+  );
+
   const descriptiveSummaryFa = generateComprehensiveDescriptiveSummary({
     studentName,
     timeframe,
@@ -967,9 +1126,12 @@ export function buildComprehensiveParentReport(params: {
     selectedSubject,
     rows: visibleSubjectRows,
     kpis,
+    evaluationMode,
+    descriptiveDistribution,
   });
 
   return {
+    evaluationMode,
     timeframe,
     selectedMonth,
     selectedSubject,
@@ -979,6 +1141,7 @@ export function buildComprehensiveParentReport(params: {
     allSubjectRows,
     visibleSubjectRows,
     kpis,
+    descriptiveDistribution,
     overallTrendSeries,
     subjectCharts,
     descriptiveSummaryFa,

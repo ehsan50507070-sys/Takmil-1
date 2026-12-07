@@ -319,6 +319,7 @@ export function validateBackupPayload(raw: unknown): ValidationResult<BackupPayl
     'student_health_profiles',
     'health_screening_records',
     'clinic_visit_records',
+    'tuition_checks',
   ] as const;
 
   const checkCollectionArray = (col: string, arr: unknown[]) => {
@@ -447,6 +448,7 @@ export interface ClassFormInput {
   homeroomTeacherId: string;
   capacity: number;
   roomCode: string;
+  evaluationMode?: 'numeric' | 'descriptive';
 }
 
 export function validateClassFormInput(input: ClassFormInput): ValidationResult<ClassFormInput> {
@@ -477,6 +479,7 @@ export function validateClassFormInput(input: ClassFormInput): ValidationResult<
       customGradeLabel: input.customGradeLabel?.trim() || undefined,
       section: input.section.trim(),
       roomCode: cleanRoom,
+      evaluationMode: input.evaluationMode,
     },
     errors: [],
   };

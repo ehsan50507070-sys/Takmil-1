@@ -3,6 +3,7 @@ import { validateGradeScore, validateJalaliDate } from '../../core/validation/va
 import { toAsciiDigits, toPersianDigits } from '../../lib/digits';
 import type {
   DisciplineRecord,
+  EvaluationMode,
   GradebookEntry,
   HomeworkAssignment,
   HomeworkSubmission,
@@ -31,6 +32,7 @@ export interface QuickSessionCommitParams {
   period: PeriodNumber;
   jalaliDate: string;
   effectiveSubject: string;
+  evaluationMode: EvaluationMode;
   effectiveAssignmentId: string;
   pendingHomeworkCount: number;
   drafts: Record<string, StudentSessionDraft>;
@@ -62,6 +64,7 @@ export async function commitQuickClassSession(
     period,
     jalaliDate,
     effectiveSubject,
+    evaluationMode,
     effectiveAssignmentId,
     pendingHomeworkCount,
     drafts,
@@ -78,15 +81,17 @@ export async function commitQuickClassSession(
     return { ok: false, messageFa: 'تاریخ شمسی انتخاب‌شده معتبر نیست.', tone: 'error' };
   }
 
-  for (const d of Object.values(drafts)) {
-    if (d.dirtyScore && d.scoreStr.trim() !== '') {
-      const num = Number(toAsciiDigits(d.scoreStr).replace(',', '.').trim());
-      if (!validateGradeScore(num)) {
-        return {
-          ok: false,
-          messageFa: 'یکی از نمرات واردشده خارج از بازه معتبر ۰ تا ۲۰ است.',
-          tone: 'error',
-        };
+  if (evaluationMode === 'numeric') {
+    for (const d of Object.values(drafts)) {
+      if (d.dirtyScore && d.scoreStr.trim() !== '') {
+        const num = Number(toAsciiDigits(d.scoreStr).replace(',', '.').trim());
+        if (!validateGradeScore(num)) {
+          return {
+            ok: false,
+            messageFa: 'یکی از نمرات واردشده خارج از بازه معتبر ۰ تا ۲۰ است.',
+            tone: 'error',
+          };
+        }
       }
     }
   }
@@ -140,9 +145,14 @@ export async function commitQuickClassSession(
       }
     }
 
-    if (d.dirtyScore && d.scoreStr.trim() !== '') {
-      const scoreNum =
-        Math.round(Number(toAsciiDigits(d.scoreStr).replace(',', '.').trim()) * 100) / 100;
+    const hasDescriptiveCommit =
+      evaluationMode === 'descriptive' &&
+      d.dirtyScore &&
+      (Boolean(d.descriptiveLevel) || d.descriptiveFeedback.trim().length > 0);
+    const hasNumericCommit =
+      evaluationMode === 'numeric' && d.dirtyScore && d.scoreStr.trim() !== '';
+
+    if (hasDescriptiveCommit || hasNumericCommit) {
       const existingGb = gradebookEntries.find(
         (g) =>
           g.classId === effectiveClassId &&
@@ -150,24 +160,47 @@ export async function commitQuickClassSession(
           g.jalaliMonth === academicMonth &&
           g.studentId === d.studentId
       );
-      const gbEntry: GradebookEntry = {
-        ...(existingGb ?? {}),
-        id:
-          existingGb?.id ??
-          `${activeSchoolId}:gb:${effectiveClassId}:${effectiveSubject}:${academicMonth}:${d.studentId}`,
-        schoolId: activeSchoolId,
-        studentId: d.studentId,
-        classId: effectiveClassId,
-        subject: effectiveSubject,
-        jalaliMonth: academicMonth,
-        jalaliDate: cleanDate,
-        numericScore: existingGb?.numericScore ?? scoreNum,
-        classActivityScore: scoreNum,
-        descriptiveLevel: scoreToDescriptiveLevel(scoreNum),
-        recordedBy: activeRole,
-        updatedAt: nowIso,
-      };
-      if (upsertGradebookEntry(gbEntry).ok) savedScores++;
+      if (evaluationMode === 'descriptive') {
+        const gbEntry: GradebookEntry = {
+          ...(existingGb ?? {}),
+          id:
+            existingGb?.id ??
+            `${activeSchoolId}:gb:${effectiveClassId}:${effectiveSubject}:${academicMonth}:${d.studentId}`,
+          schoolId: activeSchoolId,
+          studentId: d.studentId,
+          classId: effectiveClassId,
+          subject: effectiveSubject,
+          jalaliMonth: academicMonth,
+          jalaliDate: cleanDate,
+          descriptiveLevel: d.descriptiveLevel ?? existingGb?.descriptiveLevel ?? 'خیلی خوب',
+          descriptiveFeedback:
+            d.descriptiveFeedback.trim() || existingGb?.descriptiveFeedback || undefined,
+          recordedBy: activeRole,
+          updatedAt: nowIso,
+        };
+        if (upsertGradebookEntry(gbEntry).ok) savedScores++;
+      } else {
+        const scoreNum =
+          Math.round(Number(toAsciiDigits(d.scoreStr).replace(',', '.').trim()) * 100) / 100;
+        const gbEntry: GradebookEntry = {
+          ...(existingGb ?? {}),
+          id:
+            existingGb?.id ??
+            `${activeSchoolId}:gb:${effectiveClassId}:${effectiveSubject}:${academicMonth}:${d.studentId}`,
+          schoolId: activeSchoolId,
+          studentId: d.studentId,
+          classId: effectiveClassId,
+          subject: effectiveSubject,
+          jalaliMonth: academicMonth,
+          jalaliDate: cleanDate,
+          numericScore: existingGb?.numericScore ?? scoreNum,
+          classActivityScore: scoreNum,
+          descriptiveLevel: scoreToDescriptiveLevel(scoreNum),
+          recordedBy: activeRole,
+          updatedAt: nowIso,
+        };
+        if (upsertGradebookEntry(gbEntry).ok) savedScores++;
+      }
     }
 
     if (d.dirtyHomework && d.homeworkState !== 'unset' && targetAssignmentId) {
@@ -225,7 +258,9 @@ export async function commitQuickClassSession(
 
   const summaryParts = [
     savedAtt > 0 ? `${toPersianDigits(savedAtt)} حضور` : '',
-    savedScores > 0 ? `${toPersianDigits(savedScores)} نمره` : '',
+    savedScores > 0
+      ? `${toPersianDigits(savedScores)} ${evaluationMode === 'descriptive' ? 'ارزشیابی توصیفی' : 'نمره'}`
+      : '',
     savedHw > 0 ? `${toPersianDigits(savedHw)} تکلیف` : '',
     savedDisc > 0 ? `${toPersianDigits(savedDisc)} مورد انضباطی` : '',
   ].filter(Boolean);

@@ -65,6 +65,8 @@ export interface School extends SoftDeleteVersionFields {
   updatedAt: string;
 }
 
+export type EvaluationMode = 'numeric' | 'descriptive';
+
 export interface ClassRoom extends SoftDeleteVersionFields {
   id: string;
   schoolId: string;
@@ -75,6 +77,7 @@ export interface ClassRoom extends SoftDeleteVersionFields {
   homeroomTeacherId: string;
   capacity: number;
   roomCode: string;
+  evaluationMode?: EvaluationMode; // 'descriptive' (ابتدایی) | 'numeric' (عددی ۰ تا ۲۰)
 }
 
 export type SidaEnrollmentStatus = 'عادی' | 'انتقالی' | 'میهمان' | 'جهشی' | 'اتباع';
@@ -301,6 +304,7 @@ export interface GradebookEntry extends SoftDeleteVersionFields {
   jalaliDate: string;
   numericScore?: number; // 0..20
   descriptiveLevel?: DescriptiveLevel;
+  descriptiveFeedback?: string; // بازخورد تشریحی معلم (نمایش در کارنامه توصیفی اولیا)
   oralQuizScore?: number; // 0..20
   classActivityScore?: number; // 0..20
   microQuizScore?: number; // 0..20 (pre-wired for Phase 3 Flipped Video Micro-Quiz!)
@@ -719,6 +723,11 @@ export interface OnlineExamAnswer {
 
 export type OnlineExamGradingStatus = 'auto_graded' | 'pending_descriptive' | 'finalized';
 
+export interface OnlineExamTabSwitchEvent {
+  atIso: string;
+  reason: 'visibility' | 'blur';
+}
+
 export interface OnlineExamSubmission {
   id: string; // `${schoolId}:exsub:${examId}:${studentId}`
   schoolId: string;
@@ -731,6 +740,7 @@ export interface OnlineExamSubmission {
   submittedAtJalali: string;
   elapsedSeconds: number;
   tabSwitchCount: number;
+  tabSwitchEvents?: OnlineExamTabSwitchEvent[];
   autoGradedPoints: number;
   manualGradedPoints: number;
   finalPoints: number;
@@ -1185,7 +1195,13 @@ export interface FinanceFeePlan {
   updatedAt: string;
 }
 
-export type FinanceDiscountType = 'sibling' | 'talented' | 'staff_special';
+export type FinanceDiscountType =
+  | 'sibling'
+  | 'talented'
+  | 'staff_special'
+  | 'staff_child'
+  | 'gpa_excellence'
+  | 'cash_payment';
 export type FinanceDiscountMode = 'percent' | 'fixed';
 
 export interface FinanceDiscountItem {
@@ -1258,6 +1274,34 @@ export interface FinancePaymentRecord extends SoftDeleteVersionFields {
   recordedBy: string;
   recordedByRole: RoleId;
   createdAt: string;
+}
+
+export type TuitionCheckStatus =
+  | 'in_safe'
+  | 'deposited'
+  | 'cleared'
+  | 'bounced'
+  | 'returned';
+
+export interface TuitionCheck extends SoftDeleteVersionFields {
+  id: string;
+  schoolId: string;
+  studentId: string;
+  classId?: string;
+  checkNumber: string; // شماره چک
+  sayadId: string; // شناسه ۱۶ رقمی صیاد
+  bankName: string; // نام بانک
+  amountToman: number; // مبلغ به تومان (معادل ریالی × ۱۰)
+  dueDateJalali: string; // YYYY/MM/DD تاریخ سررسید جلالی
+  issuerName: string; // نام صادرکننده چک
+  status: TuitionCheckStatus;
+  receiptSerial?: string; // شماره سریال یکتای رسید تحویل چک
+  trackingCode?: string; // کد رهگیری
+  receivedDateJalali?: string; // تاریخ دریافت چک
+  notes?: string;
+  recordedBy?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export type FinanceExpenseCategory =
@@ -2522,7 +2566,8 @@ export type CollectionName =
   | 'admission_grade_capacities'
   | 'student_health_profiles'
   | 'health_screening_records'
-  | 'clinic_visit_records';
+  | 'clinic_visit_records'
+  | 'tuition_checks';
 
 // ==================== Online Admissions & Enrollment Plugin ====================
 
@@ -2735,6 +2780,7 @@ export interface CollectionTypeMap {
   student_health_profiles: StudentHealthProfile;
   health_screening_records: HealthScreeningRecord;
   clinic_visit_records: ClinicVisitRecord;
+  tuition_checks: TuitionCheck;
 }
 
 export interface BackupPayload {
@@ -2839,5 +2885,6 @@ export interface BackupPayload {
     student_health_profiles?: StudentHealthProfile[];
     health_screening_records?: HealthScreeningRecord[];
     clinic_visit_records?: ClinicVisitRecord[];
+    tuition_checks?: TuitionCheck[];
   };
 }

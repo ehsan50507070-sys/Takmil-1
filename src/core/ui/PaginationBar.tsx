@@ -1,7 +1,7 @@
-// Reusable Lightweight RTL Pagination Bar & Hook (Persian Digits, Tabular Numerals, Light/Dark Compatible)
-import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { toPersianDigits } from '../../lib/digits';
+// Reusable Lightweight RTL Pagination Bar & Hook (Persian Digits, Tabular Numerals, Fast Page Jump for 15,000+ Rows)
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react';
+import { toAsciiDigits, toPersianDigits } from '../../lib/digits';
 
 export interface PaginationBarProps {
   totalItems: number;
@@ -35,10 +35,14 @@ export function usePagination<T>(items: readonly T[], initialPageSize = 25) {
     return items.slice(start, start + pageSize);
   }, [items, safePage, pageSize]);
 
-  const handlePageSizeChange = (nextSize: number) => {
+  const handlePageSizeChange = useCallback((nextSize: number) => {
     setPageSize(nextSize);
     setCurrentPage(1);
-  };
+  }, []);
+
+  const resetPage = useCallback(() => {
+    setCurrentPage(1);
+  }, []);
 
   return {
     currentPage: safePage,
@@ -48,7 +52,7 @@ export function usePagination<T>(items: readonly T[], initialPageSize = 25) {
     pageItems,
     setCurrentPage,
     setPageSize: handlePageSizeChange,
-    resetPage: () => setCurrentPage(1),
+    resetPage,
   };
 }
 
@@ -64,11 +68,29 @@ export const PaginationBar: React.FC<PaginationBarProps> = ({
 }) => {
   const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
   const safePage = Math.min(Math.max(1, currentPage), totalPages);
+  const [jumpInput, setJumpInput] = useState<string>(String(safePage));
+
+  useEffect(() => {
+    setJumpInput(String(safePage));
+  }, [safePage]);
 
   if (totalItems === 0) return null;
 
   const startIdx = (safePage - 1) * pageSize + 1;
   const endIdx = Math.min(totalItems, safePage * pageSize);
+
+  const commitPageJump = () => {
+    const parsed = Number(toAsciiDigits(jumpInput).trim());
+    if (!Number.isFinite(parsed) || parsed < 1) {
+      setJumpInput(String(safePage));
+      return;
+    }
+    const clamped = Math.min(totalPages, Math.max(1, Math.floor(parsed)));
+    setJumpInput(String(clamped));
+    if (clamped !== safePage) {
+      onPageChange(clamped);
+    }
+  };
 
   return (
     <div
@@ -92,8 +114,8 @@ export const PaginationBar: React.FC<PaginationBarProps> = ({
         </span>
       </div>
 
-      {/* Left (RTL end): Page Size Selector + Prev / Next Buttons */}
-      <div className="flex items-center gap-2 shrink-0">
+      {/* Left (RTL end): Page Size Selector + Quick Jump + Prev / Next Buttons */}
+      <div className="flex flex-wrap items-center gap-2 shrink-0">
         {onPageSizeChange && (
           <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
             <span className="hidden sm:inline whitespace-nowrap">تعداد در صفحه:</span>
@@ -112,7 +134,41 @@ export const PaginationBar: React.FC<PaginationBarProps> = ({
           </label>
         )}
 
-        <div className="inline-flex items-center gap-1.5">
+        {totalPages > 5 && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              commitPageJump();
+            }}
+            className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400"
+          >
+            <span className="hidden md:inline whitespace-nowrap">برو به صفحه:</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              aria-label="شماره صفحه مقصد"
+              value={toPersianDigits(jumpInput)}
+              onChange={(e) => setJumpInput(e.target.value)}
+              onBlur={commitPageJump}
+              className="w-14 min-h-[34px] text-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-1 text-xs font-bold tabular-nums text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[var(--brand-ring)]"
+            />
+          </form>
+        )}
+
+        <div className="inline-flex items-center gap-1">
+          {totalPages > 2 && (
+            <button
+              type="button"
+              disabled={safePage <= 1}
+              onClick={() => onPageChange(1)}
+              aria-label="صفحه اول"
+              title="صفحه اول"
+              className="min-h-[36px] min-w-[34px] inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 px-2 py-1.5 text-xs font-bold text-slate-700 dark:text-slate-200 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <ChevronsRight className="w-3.5 h-3.5 shrink-0" />
+            </button>
+          )}
+
           <button
             type="button"
             disabled={safePage <= 1}
@@ -134,6 +190,19 @@ export const PaginationBar: React.FC<PaginationBarProps> = ({
             <span>بعدی</span>
             <ChevronLeft className="w-3.5 h-3.5 shrink-0" />
           </button>
+
+          {totalPages > 2 && (
+            <button
+              type="button"
+              disabled={safePage >= totalPages}
+              onClick={() => onPageChange(totalPages)}
+              aria-label="صفحه آخر"
+              title="صفحه آخر"
+              className="min-h-[36px] min-w-[34px] inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 px-2 py-1.5 text-xs font-bold text-slate-700 dark:text-slate-200 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <ChevronsLeft className="w-3.5 h-3.5 shrink-0" />
+            </button>
+          )}
         </div>
       </div>
     </div>

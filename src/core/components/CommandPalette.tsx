@@ -1,5 +1,5 @@
-// Global Quick Search Command Palette (Ctrl + K) — Role-Scoped Instant Fuzzy Search across Modules, Students, Staff, Mock Exams & Quick Actions
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+// Global Quick Search Command Palette (Ctrl + K) — Role-Scoped Instant Deferred Search across 15,000+ Records
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Building2,
@@ -57,44 +57,48 @@ export const CommandPalette: React.FC = () => {
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  const yearMockExams = useMemo(
-    () => allMockExamsForSchool.filter((ex) => ex.academicYearId === selectedAcademicYearId),
-    [allMockExamsForSchool, selectedAcademicYearId]
-  );
+  const deferredQuery = useDeferredValue(query);
+  const isSearching = query !== deferredQuery;
 
-  const items = useMemo<CommandPaletteItem[]>(
-    () =>
-      buildCommandPaletteItems({
-        query,
-        activeRole,
-        activeSchoolId,
-        canSwitchSchool: roleDef.canSwitchSchool,
-        pluginStatuses,
-        roleGovernanceConfigs,
-        getSectionTitle,
-        schools: searchCatalog.schools,
-        students: searchCatalog.students,
-        classes: searchCatalog.classes,
-        teachers: searchCatalog.teachers,
-        mockExams: yearMockExams,
-        isViewingArchivedYear,
-      }),
-    [
-      query,
+  const yearMockExams = useMemo(() => {
+    if (!open) return [];
+    return allMockExamsForSchool.filter((ex) => ex.academicYearId === selectedAcademicYearId);
+  }, [open, allMockExamsForSchool, selectedAcademicYearId]);
+
+  const items = useMemo<CommandPaletteItem[]>(() => {
+    if (!open) return [];
+    return buildCommandPaletteItems({
+      query: deferredQuery,
       activeRole,
       activeSchoolId,
-      roleDef.canSwitchSchool,
+      canSwitchSchool: roleDef.canSwitchSchool,
       pluginStatuses,
       roleGovernanceConfigs,
       getSectionTitle,
-      searchCatalog,
-      yearMockExams,
+      schools: searchCatalog.schools,
+      students: searchCatalog.students,
+      classes: searchCatalog.classes,
+      teachers: searchCatalog.teachers,
+      mockExams: yearMockExams,
       isViewingArchivedYear,
-    ]
-  );
+    });
+  }, [
+    open,
+    deferredQuery,
+    activeRole,
+    activeSchoolId,
+    roleDef.canSwitchSchool,
+    pluginStatuses,
+    roleGovernanceConfigs,
+    getSectionTitle,
+    searchCatalog,
+    yearMockExams,
+    isViewingArchivedYear,
+  ]);
 
   // Group items preserving deterministic category order for flat keyboard indexing
   const grouped = useMemo(() => {
+    if (!open || items.length === 0) return [];
     const groups: Array<{ category: CommandItemCategory; items: CommandPaletteItem[] }> = [];
     for (const cat of CATEGORY_ORDER) {
       const catItems = items.filter((i) => i.category === cat);
@@ -103,13 +107,13 @@ export const CommandPalette: React.FC = () => {
       }
     }
     return groups;
-  }, [items]);
+  }, [open, items]);
 
   const flatItems = useMemo(() => grouped.flatMap((g) => g.items), [grouped]);
 
   useEffect(() => {
     setActiveIndex(0);
-  }, [query, open]);
+  }, [deferredQuery, open]);
 
   // Global Ctrl+K / Cmd+K shortcut + mobile popover trigger event
   useEffect(() => {
@@ -251,7 +255,7 @@ export const CommandPalette: React.FC = () => {
 
   return (
     <>
-      {/* Header Trigger Button (Desktop/Tablet md+ only; mobile triggers via header popover/drawer) */}
+      {/* Header Trigger Button */}
       <button
         type="button"
         data-testid="command-palette-trigger"
@@ -320,10 +324,16 @@ export const CommandPalette: React.FC = () => {
               </div>
 
               {/* Results List */}
-              <div className="flex-1 overflow-y-auto p-2.5 space-y-3">
+              <div
+                className={`flex-1 overflow-y-auto p-2.5 space-y-3 transition-opacity ${
+                  isSearching ? 'opacity-70' : 'opacity-100'
+                }`}
+              >
                 {grouped.length === 0 ? (
                   <div className="py-10 text-center text-sm text-slate-500">
-                    نتیجه‌ای مطابق با عبارت «{query}» در محدوده دسترسی شما یافت نشد.
+                    {isSearching
+                      ? 'در حال جستجو...'
+                      : `نتیجه‌ای مطابق با عبارت «${query}» در محدوده دسترسی شما یافت نشد.`}
                   </div>
                 ) : (
                   grouped.map((group) => (

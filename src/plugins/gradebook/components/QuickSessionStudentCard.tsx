@@ -2,8 +2,15 @@
 import React from 'react';
 import { Award, ShieldAlert } from 'lucide-react';
 import { toPersianDigits } from '../../../lib/digits';
-import type { AttendanceStatus, Student, StudentHealthProfile } from '../../../types/domain';
+import type {
+  AttendanceStatus,
+  DescriptiveLevel,
+  EvaluationMode,
+  Student,
+  StudentHealthProfile,
+} from '../../../types/domain';
 import { MedicalAlertBadge } from '../../health-clinic/MedicalAlertBadge';
+import { DESCRIPTIVE_LEVEL_META, DESCRIPTIVE_LEVELS } from '../gradebookHelpers';
 import {
   QUICK_ATTENDANCE_OPTIONS,
   QUICK_HOMEWORK_OPTIONS,
@@ -17,9 +24,12 @@ interface QuickSessionStudentCardProps {
   student: Student;
   draft: StudentSessionDraft;
   healthProfile?: StudentHealthProfile;
+  evaluationMode: EvaluationMode;
   disabled: boolean;
   onAttendanceChange: (status: AttendanceStatus) => void;
   onScoreChange: (val: string) => void;
+  onDescriptiveLevelChange: (level: DescriptiveLevel) => void;
+  onDescriptiveFeedbackChange: (feedback: string) => void;
   onHomeworkChange: (state: QuickHomeworkState) => void;
   onDisciplineChange: (kind: QuickDisciplineState) => void;
   onDisciplineNoteChange: (note: string) => void;
@@ -30,9 +40,12 @@ export const QuickSessionStudentCard: React.FC<QuickSessionStudentCardProps> = (
   student,
   draft,
   healthProfile,
+  evaluationMode,
   disabled,
   onAttendanceChange,
   onScoreChange,
+  onDescriptiveLevelChange,
+  onDescriptiveFeedbackChange,
   onHomeworkChange,
   onDisciplineChange,
   onDisciplineNoteChange,
@@ -58,26 +71,67 @@ export const QuickSessionStudentCard: React.FC<QuickSessionStudentCardProps> = (
           </div>
         </div>
 
-        <div className="shrink-0 w-24">
-          <label
-            htmlFor={`qs-mob-score-${student.id}`}
-            className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5 text-center"
-          >
-            نمره جلسه (۰-۲۰)
-          </label>
+        {evaluationMode === 'numeric' && (
+          <div className="shrink-0 w-24">
+            <label
+              htmlFor={`qs-mob-score-${student.id}`}
+              className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5 text-center"
+            >
+              نمره جلسه (۰-۲۰)
+            </label>
+            <input
+              id={`qs-mob-score-${student.id}`}
+              type="text"
+              inputMode="decimal"
+              dir="ltr"
+              disabled={disabled}
+              value={draft.scoreStr}
+              onChange={(e) => onScoreChange(e.target.value)}
+              placeholder="—"
+              className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 text-center text-sm font-bold tabular-nums text-slate-900 dark:text-slate-100"
+            />
+          </div>
+        )}
+      </div>
+
+      {/* Elementary Descriptive Assessment Block (2x2 Touch Grid + Narrative Feedback) */}
+      {evaluationMode === 'descriptive' && (
+        <div className="space-y-2">
+          <span className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+            ارزشیابی توصیفی جلسه
+          </span>
+          <div className="grid grid-cols-2 gap-1.5">
+            {DESCRIPTIVE_LEVELS.map((lvl) => {
+              const active = draft.descriptiveLevel === lvl;
+              const meta = DESCRIPTIVE_LEVEL_META[lvl];
+              return (
+                <button
+                  key={lvl}
+                  type="button"
+                  disabled={disabled}
+                  aria-pressed={active}
+                  onClick={() => onDescriptiveLevelChange(lvl)}
+                  className={`min-h-[44px] px-2 rounded-xl border text-xs font-bold transition-colors whitespace-nowrap ${
+                    active
+                      ? meta.activeButtonClass
+                      : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  {lvl}
+                </button>
+              );
+            })}
+          </div>
           <input
-            id={`qs-mob-score-${student.id}`}
             type="text"
-            inputMode="decimal"
-            dir="ltr"
             disabled={disabled}
-            value={draft.scoreStr}
-            onChange={(e) => onScoreChange(e.target.value)}
-            placeholder="—"
-            className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 text-center text-sm font-bold tabular-nums text-slate-900 dark:text-slate-100"
+            value={draft.descriptiveFeedback}
+            onChange={(e) => onDescriptiveFeedbackChange(e.target.value)}
+            placeholder="بازخورد تشریحی معلم برای کارنامه اولیا (اختیاری)..."
+            className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-slate-100"
           />
         </div>
-      </div>
+      )}
 
       {/* 1. Attendance 3-Way Large Touch Buttons */}
       <div className="space-y-1">

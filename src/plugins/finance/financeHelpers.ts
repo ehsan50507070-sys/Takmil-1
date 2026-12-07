@@ -17,7 +17,27 @@ import type {
   FinanceStudentLedger,
   School,
   Student,
+  TuitionCheck,
 } from '../../types/domain';
+import { summarizeStudentChecks } from './tuitionCheckHelpers';
+
+export {
+  classifyTuitionCheckAlert,
+  formatRialEquivalent,
+  formatSayadId,
+  generateOfficialReceiptSerial,
+  getDaysUntilJalaliDate,
+  IRANIAN_BANKS,
+  normalizeSayadId,
+  STRUCTURED_DISCOUNT_PRESETS,
+  summarizeStudentChecks,
+  TUITION_CHECK_STATUS_LABELS,
+  TUITION_CHECK_STATUS_STYLES,
+  validateSayadId,
+  type StructuredDiscountPreset,
+  type StudentCheckSummary,
+  type TuitionCheckAlertKind,
+} from './tuitionCheckHelpers';
 
 export const PAYMENT_METHOD_LABELS: Record<FinancePaymentMethod, string> = {
   pos: 'کارتخوان (POS)',
@@ -41,7 +61,10 @@ export const INSTALLMENT_STATUS_LABELS: Record<FinanceInstallmentStatus, string>
 };
 
 export const DISCOUNT_TYPE_LABELS: Record<FinanceDiscountType, string> = {
-  sibling: 'تخفیف چندفرزندی',
+  staff_child: 'تخفیف فرزند همکار',
+  gpa_excellence: 'تخفیف معدل',
+  sibling: 'تخفیف دو فرزند همزمان',
+  cash_payment: 'تخفیف نقدی',
   talented: 'تخفیف استعداد درخشان',
   staff_special: 'تخفیف پرسنلی / خاص',
 };
@@ -99,6 +122,11 @@ export interface StudentLedgerSummary {
   tripTotalToman: number;
   tripPaidToman: number;
   tripRemainingToman: number;
+  clearedChecksToman: number;
+  pendingChecksToman: number;
+  bouncedChecksCount: number;
+  bouncedChecksToman: number;
+  netRemainingAfterPendingChecksToman: number;
   totalExpectedToman: number;
   totalPaidToman: number;
   totalRemainingToman: number;
@@ -138,7 +166,8 @@ export function computeTotalDiscountToman(
 
 export function computeLedgerSummary(
   ledger: FinanceStudentLedger,
-  todayJalali: string
+  todayJalali: string,
+  studentChecks?: TuitionCheck[]
 ): StudentLedgerSummary {
   const extrasTotal = ledger.selectedExtras.reduce((sum, e) => sum + Math.max(0, e.amountToman), 0);
   const grossTuitionAndExtrasToman = Math.max(0, ledger.baseTuitionToman) + extrasTotal;
@@ -162,9 +191,19 @@ export function computeLedgerSummary(
     }
   }
 
+  const checkSummary = summarizeStudentChecks(
+    (studentChecks ?? []).filter((c) => c.studentId === ledger.studentId)
+  );
+  const clearedChecksToman = checkSummary.clearedToman;
+  const pendingChecksToman = checkSummary.pendingToman;
+
   const installmentTotalSum = ledger.installments.reduce((s, i) => s + Math.max(0, i.amountToman), 0);
   const effectiveTuitionExpected = installmentTotalSum > 0 ? installmentTotalSum : netTuitionToman;
-  const tuitionRemainingToman = Math.max(0, effectiveTuitionExpected - tuitionPaidToman);
+  const tuitionPaidWithClearedChecks = Math.min(
+    effectiveTuitionExpected,
+    tuitionPaidToman + clearedChecksToman
+  );
+  const tuitionRemainingToman = Math.max(0, effectiveTuitionExpected - tuitionPaidWithClearedChecks);
 
   const tripTotalToman = ledger.tripFees.reduce((s, t) => s + Math.max(0, t.amountToman), 0);
   const tripPaidToman = ledger.tripFees.reduce(
@@ -174,8 +213,9 @@ export function computeLedgerSummary(
   const tripRemainingToman = Math.max(0, tripTotalToman - tripPaidToman);
 
   const totalExpectedToman = effectiveTuitionExpected + tripTotalToman;
-  const totalPaidToman = tuitionPaidToman + tripPaidToman;
+  const totalPaidToman = tuitionPaidWithClearedChecks + tripPaidToman;
   const totalRemainingToman = Math.max(0, totalExpectedToman - totalPaidToman);
+  const netRemainingAfterPendingChecksToman = Math.max(0, totalRemainingToman - pendingChecksToman);
   const collectionRatePercent =
     totalExpectedToman > 0 ? Math.min(100, Math.round((totalPaidToman / totalExpectedToman) * 100)) : 100;
 
@@ -192,11 +232,16 @@ export function computeLedgerSummary(
     grossTuitionAndExtrasToman,
     totalDiscountToman,
     netTuitionToman: effectiveTuitionExpected,
-    tuitionPaidToman,
+    tuitionPaidToman: tuitionPaidWithClearedChecks,
     tuitionRemainingToman,
     tripTotalToman,
     tripPaidToman,
     tripRemainingToman,
+    clearedChecksToman,
+    pendingChecksToman,
+    bouncedChecksCount: checkSummary.bouncedCount,
+    bouncedChecksToman: checkSummary.bouncedToman,
+    netRemainingAfterPendingChecksToman,
     totalExpectedToman,
     totalPaidToman,
     totalRemainingToman,
@@ -388,6 +433,8 @@ export interface SchoolFinanceKpis {
   totalExpectedToman: number;
   totalCollectedToman: number;
   totalRemainingToman: number;
+  pendingChecksTotalToman: number;
+  bouncedChecksCount: number;
   overdueDebtorsCount: number;
   overdueTotalToman: number;
   totalExpensesToman: number;
@@ -402,11 +449,14 @@ export function computeSchoolFinanceKpis(params: {
   ledgers: FinanceStudentLedger[];
   payments: FinancePaymentRecord[];
   expenses: FinanceExpenseRecord[];
+  checks?: TuitionCheck[];
   todayJalali: string;
 }): SchoolFinanceKpis {
   let totalExpectedToman = 0;
   let totalCollectedFromLedgers = 0;
   let totalRemainingToman = 0;
+  let pendingChecksTotalToman = 0;
+  let bouncedChecksCount = 0;
   let overdueDebtorsCount = 0;
   let overdueTotalToman = 0;
   let settledStudentsCount = 0;
@@ -414,10 +464,12 @@ export function computeSchoolFinanceKpis(params: {
   let pendingStudentsCount = 0;
 
   for (const ledger of params.ledgers) {
-    const s = computeLedgerSummary(ledger, params.todayJalali);
+    const s = computeLedgerSummary(ledger, params.todayJalali, params.checks);
     totalExpectedToman += s.totalExpectedToman;
     totalCollectedFromLedgers += s.totalPaidToman;
     totalRemainingToman += s.totalRemainingToman;
+    pendingChecksTotalToman += s.pendingChecksToman;
+    bouncedChecksCount += s.bouncedChecksCount;
     if (s.overdueInstallmentsCount > 0) {
       overdueDebtorsCount += 1;
       overdueTotalToman += s.overdueAmountToman;
@@ -431,7 +483,6 @@ export function computeSchoolFinanceKpis(params: {
     .filter((p) => p.chequeStatus !== 'bounced')
     .reduce((sum, p) => sum + Math.max(0, p.amountToman), 0);
 
-  // Use ledger-tracked collected amount for consistency with expected/remaining
   const totalCollectedToman = Math.max(totalCollectedFromLedgers, 0);
   const totalExpensesToman = params.expenses.reduce((sum, e) => sum + Math.max(0, e.amountToman), 0);
   const netBalanceToman =
@@ -444,6 +495,8 @@ export function computeSchoolFinanceKpis(params: {
     totalExpectedToman,
     totalCollectedToman,
     totalRemainingToman,
+    pendingChecksTotalToman,
+    bouncedChecksCount,
     overdueDebtorsCount,
     overdueTotalToman,
     totalExpensesToman,

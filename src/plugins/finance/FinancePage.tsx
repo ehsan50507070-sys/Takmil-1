@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   Building2,
   CreditCard,
+  FileCheck2,
   LayoutDashboard,
   Receipt,
   Settings2,
@@ -14,9 +15,16 @@ import {
 import { useSectionLabel } from '../../core/appearance/AppearanceContext';
 import { useSchoolData } from '../../core/data/DataContext';
 import { triggerPrint, type PrintPaperSize } from '../../core/print/printService';
+import { toPersianDigits } from '../../lib/digits';
 import { getTodayJalali } from '../../lib/jalali';
-import type { FinancePaymentRecord, FinanceStudentLedger, Student } from '../../types/domain';
+import type {
+  FinancePaymentRecord,
+  FinanceStudentLedger,
+  Student,
+  TuitionCheck,
+} from '../../types/domain';
 import {
+  classifyTuitionCheckAlert,
   computeComplexFinanceComparison,
   computeLedgerSummary,
   computeSchoolFinanceKpis,
@@ -24,6 +32,7 @@ import {
 import { FinanceOnlinePayTab } from './FinanceOnlinePayTab';
 import { FinancePrintView, type FinancePrintMode } from './FinancePrintView';
 import {
+  FinanceChecksTab,
   FinanceComplexTab,
   FinanceDebtorsTab,
   FinanceExpensesTab,
@@ -35,6 +44,7 @@ import {
 type FinanceTabId =
   | 'overview'
   | 'ledgers'
+  | 'checks'
   | 'online_pay'
   | 'setup'
   | 'expenses'
@@ -54,6 +64,7 @@ export const FinancePage: React.FC = () => {
     financeLedgers,
     financePayments,
     financeExpenses,
+    tuitionChecks,
     complexPhase6Dataset,
     upsertFinanceFeePlan,
     upsertFinanceLedger,
@@ -61,6 +72,8 @@ export const FinancePage: React.FC = () => {
     deleteFinancePayment,
     upsertFinanceExpense,
     deleteFinanceExpense,
+    upsertTuitionCheck,
+    deleteTuitionCheck,
     addTripFeeToStudents,
   } = useSchoolData();
 
@@ -74,15 +87,22 @@ export const FinancePage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<FinanceTabId>(isParent ? 'online_pay' : 'overview');
   const [printMode, setPrintMode] = useState<FinancePrintMode | null>(null);
 
+  const checkAlertsCount = useMemo(
+    () =>
+      tuitionChecks.filter((c) => classifyTuitionCheckAlert(c, todayJalali).kind !== 'none').length,
+    [tuitionChecks, todayJalali]
+  );
+
   const kpis = useMemo(
     () =>
       computeSchoolFinanceKpis({
         ledgers: financeLedgers,
         payments: financePayments,
         expenses: financeExpenses,
+        checks: tuitionChecks,
         todayJalali,
       }),
-    [financeLedgers, financePayments, financeExpenses, todayJalali]
+    [financeLedgers, financePayments, financeExpenses, tuitionChecks, todayJalali]
   );
 
   const debtorRows = useMemo(() => {
@@ -92,7 +112,7 @@ export const FinancePage: React.FC = () => {
       .map((l) => {
         const student = studentMap.get(l.studentId);
         const cls = classMap.get(l.classId);
-        const s = computeLedgerSummary(l, todayJalali);
+        const s = computeLedgerSummary(l, todayJalali, tuitionChecks);
         if (!student || s.overdueInstallmentsCount <= 0) return null;
         return {
           student,
@@ -104,7 +124,7 @@ export const FinancePage: React.FC = () => {
       })
       .filter((r): r is NonNullable<typeof r> => r !== null)
       .sort((a, b) => b.overdueAmountToman - a.overdueAmountToman);
-  }, [financeLedgers, students, classes, todayJalali]);
+  }, [financeLedgers, tuitionChecks, students, classes, todayJalali]);
 
   const complexRows = useMemo(() => {
     if (!canViewComplex || !complexPhase6Dataset) return [];
@@ -144,6 +164,11 @@ export const FinancePage: React.FC = () => {
     runPrint({ kind: 'receipt', payment, student, classRoom }, size);
   };
 
+  const handlePrintCheckReceipt = (check: TuitionCheck, student: Student, size: PrintPaperSize) => {
+    const classRoom = classes.find((c) => c.id === student.classId);
+    runPrint({ kind: 'check_receipt', check, student, classRoom }, size);
+  };
+
   const handlePrintStatement = (
     ledger: FinanceStudentLedger,
     student: Student,
@@ -151,7 +176,8 @@ export const FinancePage: React.FC = () => {
   ) => {
     const classRoom = classes.find((c) => c.id === student.classId);
     const stPayments = financePayments.filter((p) => p.studentId === student.id);
-    runPrint({ kind: 'statement', ledger, student, classRoom, payments: stPayments }, size);
+    const stChecks = tuitionChecks.filter((c) => c.studentId === student.id);
+    runPrint({ kind: 'statement', ledger, student, classRoom, payments: stPayments, checks: stChecks }, size);
   };
 
   const handlePrintDebtors = (size: PrintPaperSize) => {
@@ -173,6 +199,14 @@ export const FinancePage: React.FC = () => {
     : [
         { id: 'overview', label: 'نمای کلی و نمودارها', icon: <LayoutDashboard className="w-4 h-4" /> },
         { id: 'ledgers', label: 'پرونده مالی و ثبت پرداخت', icon: <Receipt className="w-4 h-4" /> },
+        {
+          id: 'checks',
+          label:
+            checkAlertsCount > 0
+              ? `مدیریت چک‌ها و اقساط (${toPersianDigits(checkAlertsCount)})`
+              : 'مدیریت چک‌ها و اقساط',
+          icon: <FileCheck2 className="w-4 h-4" />,
+        },
         { id: 'online_pay', label: 'شبیه‌ساز درگاه آنلاین اولیا', icon: <CreditCard className="w-4 h-4" /> },
         { id: 'setup', label: 'تعرفه، تخفیف و تقسیط', icon: <Settings2 className="w-4 h-4" /> },
         { id: 'expenses', label: 'هزینه‌های مدرسه', icon: <TrendingDown className="w-4 h-4" /> },
@@ -259,10 +293,27 @@ export const FinancePage: React.FC = () => {
             classes={classes}
             ledgers={financeLedgers}
             payments={financePayments}
+            checks={tuitionChecks}
             onRecordPayment={recordFinancePayment}
             onDeletePayment={deleteFinancePayment}
             onPrintReceipt={handlePrintReceipt}
             onPrintStatement={handlePrintStatement}
+          />
+        )}
+
+        {resolvedTab === 'checks' && (
+          <FinanceChecksTab
+            schoolId={activeSchoolId}
+            activeUserName={session?.displayName ?? 'مسئول مالی'}
+            todayJalali={todayJalali}
+            canDeleteChecks={roleDef.canManageFinanceFull}
+            students={students}
+            classes={classes}
+            ledgers={financeLedgers}
+            checks={tuitionChecks}
+            onSaveCheck={upsertTuitionCheck}
+            onDeleteCheck={deleteTuitionCheck}
+            onPrintCheckReceipt={handlePrintCheckReceipt}
           />
         )}
 

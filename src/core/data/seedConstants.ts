@@ -94,6 +94,7 @@ import type {
   TeacherDevCourse,
   TeacherDevProgress,
   TeacherDevSchoolSettings,
+  TuitionCheck,
   UserAppearancePreference,
   VirtualClassAttendance,
   VirtualClassSession,
@@ -196,6 +197,7 @@ export interface SeedDataset {
   student_health_profiles: StudentHealthProfile[];
   health_screening_records: HealthScreeningRecord[];
   clinic_visit_records: ClinicVisitRecord[];
+  tuition_checks: TuitionCheck[];
 }
 
 export const PHASE2_PLUGIN_IDS = [
@@ -394,5 +396,6 @@ export function createEmptySeedDataset(): SeedDataset {
     student_health_profiles: [],
     health_screening_records: [],
     clinic_visit_records: [],
+    tuition_checks: [],
   };
 }

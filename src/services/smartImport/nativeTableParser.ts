@@ -2,11 +2,13 @@
 // Zero external dependencies (no xlsx / no papaparse). Safe DOMParser extraction without DOM injection.
 import { toAsciiDigits } from '../../lib/digits';
 import {
+  normalizePersianText,
+  toNormalizedPersianKey as toNormalizedHeaderKey,
+} from '../../lib/persianNormalizer';
+import {
   normalizeIranianMobile,
   normalizeIranianNationalId,
   normalizeJalaliDateInput,
-  normalizePersianText,
-  toNormalizedHeaderKey,
 } from './iranianValidators';
 import type {
   HeaderRowCandidate,

@@ -1,29 +1,23 @@
 // Step 3-C: Native Iranian Data Normalization & Validation Engine (Zero External Dependencies)
 import { toAsciiDigits } from '../../lib/digits';
 import { parseJalaliString } from '../../lib/jalali';
+import {
+  normalizePersianText as normalizePersianCore,
+  toNormalizedPersianKey,
+} from '../../lib/persianNormalizer';
 
 /**
- * Normalizes Persian/Arabic characters (ي->ی, ك->ک, ة->ه), trims extra whitespace & directional marks.
+ * Normalizes Persian/Arabic characters (ي->ی, ك->ک, ة->ه), unifies digits, trims extra whitespace & directional marks.
  */
 export function normalizePersianText(input: string): string {
-  return input
-    .replace(/\u200f|\u200e|\ufeff/g, '')
-    .replace(/ي/g, 'ی')
-    .replace(/ك/g, 'ک')
-    .replace(/ة/g, 'ه')
-    .replace(/أ|إ/g, 'ا')
-    .replace(/\u200c+/g, '\u200c')
-    .replace(/\s+/g, ' ')
-    .trim();
+  return normalizePersianCore(input, { digits: 'ascii' });
 }
 
 /**
- * Compact key for fuzzy dictionary comparison (removes spaces, ZWNJ, punctuation).
+ * Compact key for fuzzy dictionary comparison (removes spaces, ZWNJ, punctuation, Arabic/Persian glyph differences).
  */
 export function toNormalizedHeaderKey(header: string): string {
-  return normalizePersianText(toAsciiDigits(header))
-    .toLowerCase()
-    .replace(/[\s\u200c_\-./\\():،,؛;«»"']/g, '');
+  return toNormalizedPersianKey(header);
 }
 
 export interface NationalIdValidationResult {

@@ -5,11 +5,14 @@ import { useSchoolData } from '../../core/data/DataContext';
 import { useToast } from '../../core/ui/ToastContext';
 import { toAsciiDigits } from '../../lib/digits';
 import { getPersianWeekdayFromJalali } from '../../lib/jalali';
+import { normalizePersianForMatching } from '../../lib/persianNormalizer';
 import type {
   AttendanceStatus,
+  DescriptiveLevel,
   PeriodNumber,
   StudentHealthProfile,
 } from '../../types/domain';
+import { resolveClassEvaluationMode } from './gradebookHelpers';
 import { commitQuickClassSession } from './quickSessionCommit';
 import {
   inferHomeworkStateFromSubmission,
@@ -69,6 +72,14 @@ export function useQuickClassSession(
   }, [open, initialContext, classes, defaultWorkdayJalali]);
 
   const effectiveClassId = classes.some((c) => c.id === classId) ? classId : (classes[0]?.id ?? '');
+  const activeClass = useMemo(
+    () => classes.find((c) => c.id === effectiveClassId) ?? null,
+    [classes, effectiveClassId]
+  );
+  const evaluationMode = useMemo(
+    () => resolveClassEvaluationMode(activeClass, activeSchool),
+    [activeClass, activeSchool]
+  );
 
   const matchedSchedule = useMemo(() => {
     const weekday = getPersianWeekdayFromJalali(jalaliDate);
@@ -151,6 +162,8 @@ export function useQuickClassSession(
             : typeof gb?.numericScore === 'number' && gb.jalaliDate === jalaliDate
               ? String(gb.numericScore)
               : '',
+        descriptiveLevel: gb?.descriptiveLevel,
+        descriptiveFeedback: gb?.descriptiveFeedback ?? '',
         homeworkState: inferHomeworkStateFromSubmission(hwSub),
         disciplineKind: 'none',
         disciplineNote: '',
@@ -166,9 +179,13 @@ export function useQuickClassSession(
   const filteredStudents = useMemo(() => {
     const q = searchTerm.trim();
     if (!q) return classStudents;
+    const qNorm = normalizePersianForMatching(q);
     const qAscii = toAsciiDigits(q);
     return classStudents.filter(
-      (s) => s.fullName.includes(q) || s.nationalId.includes(qAscii) || s.studentCode.includes(qAscii)
+      (s) =>
+        normalizePersianForMatching(s.fullName).includes(qNorm) ||
+        s.nationalId.includes(qAscii) ||
+        s.studentCode.includes(qAscii)
     );
   }, [classStudents, searchTerm]);
 
@@ -200,12 +217,19 @@ export function useQuickClassSession(
     let discipline = 0;
     for (const d of Object.values(drafts)) {
       if (d.dirtyAttendance) attendance++;
-      if (d.dirtyScore && d.scoreStr.trim() !== '') scores++;
+      if (
+        d.dirtyScore &&
+        (evaluationMode === 'descriptive'
+          ? Boolean(d.descriptiveLevel) || d.descriptiveFeedback.trim() !== ''
+          : d.scoreStr.trim() !== '')
+      ) {
+        scores++;
+      }
       if (d.dirtyHomework && d.homeworkState !== 'unset') homework++;
       if (d.dirtyDiscipline && d.disciplineKind !== 'none') discipline++;
     }
     return { attendance, scores, homework, discipline, total: attendance + scores + homework + discipline };
-  }, [drafts]);
+  }, [drafts, evaluationMode]);
 
   const commitSession = async (): Promise<boolean> => {
     if (isViewingArchivedYear) {
@@ -224,6 +248,7 @@ export function useQuickClassSession(
       period,
       jalaliDate,
       effectiveSubject,
+      evaluationMode,
       effectiveAssignmentId,
       pendingHomeworkCount: pendingCounts.homework,
       drafts,
@@ -243,6 +268,7 @@ export function useQuickClassSession(
     isViewingArchivedYear,
     classes,
     effectiveClassId,
+    evaluationMode,
     setClassId,
     period,
     setPeriod,
@@ -268,6 +294,10 @@ export function useQuickClassSession(
       updateDraft(studentId, { attendance, dirtyAttendance: true }),
     setScore: (studentId: string, scoreStr: string) =>
       updateDraft(studentId, { scoreStr, dirtyScore: true }),
+    setDescriptiveLevel: (studentId: string, descriptiveLevel: DescriptiveLevel) =>
+      updateDraft(studentId, { descriptiveLevel, dirtyScore: true }),
+    setDescriptiveFeedback: (studentId: string, descriptiveFeedback: string) =>
+      updateDraft(studentId, { descriptiveFeedback, dirtyScore: true }),
     setHomework: (studentId: string, homeworkState: QuickHomeworkState) =>
       updateDraft(studentId, { homeworkState, dirtyHomework: true }),
     setDiscipline: (studentId: string, disciplineKind: QuickDisciplineState) =>

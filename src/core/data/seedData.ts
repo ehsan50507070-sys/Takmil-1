@@ -673,6 +673,7 @@ export function generateSeedDataset(anchorTodayJalali?: string): SeedDataset {
     student_health_profiles: [],
     health_screening_records: [],
     clinic_visit_records: [],
+    tuition_checks: [],
   };
 }
 

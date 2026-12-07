@@ -2,6 +2,7 @@
 import React from 'react';
 import { Edit3, Plus } from 'lucide-react';
 import { toPersianDigits } from '../../../lib/digits';
+import { resolveClassEvaluationMode } from '../../../plugins/gradebook/gradebookHelpers';
 import type { ClassRoom, Student, Teacher } from '../../../types/domain';
 import { PrintIconButton } from '../../print/PrintIconButton';
 
@@ -49,6 +50,7 @@ export const ClassesTabView: React.FC<ClassesTabViewProps> = ({
       {classes.map((cls) => {
         const count = students.filter((s) => s.classId === cls.id && s.active).length;
         const homeroom = teacherMap.get(cls.homeroomTeacherId);
+        const evalMode = resolveClassEvaluationMode(cls);
         return (
           <article
             key={cls.id}
@@ -59,7 +61,8 @@ export const ClassesTabView: React.FC<ClassesTabViewProps> = ({
                 <div>
                   <div className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">
                     {cls.customGradeLabel ?? `پایه ${toPersianDigits(cls.gradeLevel)}`} · اتاق{' '}
-                    {toPersianDigits(cls.roomCode)}
+                    {toPersianDigits(cls.roomCode)} ·{' '}
+                    {evalMode === 'descriptive' ? 'ارزشیابی توصیفی' : 'ارزشیابی عددی'}
                   </div>
                   <h2 className="mt-0.5 text-base font-bold text-slate-900 dark:text-slate-100">
                     {cls.name}
