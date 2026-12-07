@@ -1,5 +1,4 @@
-// Offline-First LocalIndexedDBAdapter — Optimized for 10,000–15,000+ Students
-// Features: O(1) ID Indexing, Chunked IDB Transactions, Dynamic Timeouts, Parallel Hydration & Smart localStorage Bypass
+// Offline-First LocalIndexedDBAdapter — Optimized for 10,000–15,000+ Students & Chabokan Live Sync
 import type {
   BackupPayload,
   CollectionName,
@@ -58,6 +57,7 @@ import { DEFAULT_COMPLEX_ID, generatePhase8ASeedData } from '../super-admin/supe
 import { dateToJalaliString, getNearestActiveWorkday, getTodayJalali } from '../../lib/jalali';
 import { trainingSandboxRepository } from '../training-sandbox/TrainingSandboxRepository';
 import { loadTrainingSandboxSession } from '../training-sandbox/trainingSandboxConstants';
+import { chabokanSyncClient } from './chabokanSync';
 
 const DB_NAME = 'smart_school_complex_db';
 const DB_VERSION = 21; // Additive bump: Health Clinic & Student Medical Records Plugin
@@ -400,7 +400,7 @@ async function hydrateMissingCollectionsAsync(
     );
   }
 
-  // Single-pass student credential upgrade (replaces duplicate O(N) passes over 15,000+ students)
+  // Single-pass student credential upgrade
   let studentsMigrated = false;
   const migratedStudents = new Array(next.students.length);
   for (let i = 0; i < next.students.length; i++) {
@@ -1181,10 +1181,11 @@ export class LocalIndexedDBAdapter implements IDataRepository {
   private tabId = `tab-${Math.random().toString(36).slice(2, 10)}`;
   private broadcastChannel: BroadcastChannel | null = null;
 
-  // Performance scaling structures for 10,000–15,000+ students
+  // Performance scaling & remote sync state
   private idIndex = new Map<CollectionName, Map<string, number>>();
   private lsQuotaExceeded = false;
   private lsFlushTimer: ReturnType<typeof setTimeout> | null = null;
+  private remotePollingStarted = false;
 
   private getIdIndex(collection: CollectionName): Map<string, number> {
     let map = this.idIndex.get(collection);
@@ -1216,7 +1217,6 @@ export class LocalIndexedDBAdapter implements IDataRepository {
   }
 
   private scheduleLocalStorageMirror(immediate = false): void {
-    // Bypass localStorage completely when IndexedDB is healthy and dataset is large
     if (this.lsQuotaExceeded) return;
     if (this.db && this.isLargeDataset()) return;
 
@@ -1285,15 +1285,15 @@ export class LocalIndexedDBAdapter implements IDataRepository {
       try {
         const col = incomingEvent?.collection;
         const isSingleColEvent =
-          col &&
-          incomingEvent &&
+          col !== undefined &&
+          incomingEvent !== undefined &&
           (incomingEvent.type === 'put' ||
             incomingEvent.type === 'putMany' ||
             incomingEvent.type === 'delete' ||
             incomingEvent.type === 'restore_soft_delete' ||
             incomingEvent.type === 'school_saved');
 
-        if (isSingleColEvent) {
+        if (col && isSingleColEvent) {
           const rows = await withTimeout(
             this.idbGetAll(this.db, col),
             `sync_${col}`,
@@ -1313,7 +1313,6 @@ export class LocalIndexedDBAdapter implements IDataRepository {
           this.applyVaultEntries(storedVaultRows);
         }
       } catch {
-        // Fallback to localStorage if IDB sync transiently fails
         const refreshed = readLocalStorageSnapshot();
         if (refreshed) {
           this.cache = refreshed;
@@ -1487,6 +1486,78 @@ export class LocalIndexedDBAdapter implements IDataRepository {
     }
   }
 
+  private async syncInitialWithChabokan(): Promise<void> {
+    const remote = await chabokanSyncClient.pullSnapshot();
+    if (
+      remote?.ok &&
+      remote.dataset &&
+      Array.isArray(remote.dataset.schools) &&
+      remote.dataset.schools.length > 0
+    ) {
+      const mergedBase = { ...createEmptyStore(), ...remote.dataset };
+      const { dataset: upgraded, mutated, mutatedCollections } =
+        await hydrateMissingCollectionsAsync(mergedBase);
+      this.cache = upgraded;
+      this.invalidateIndex();
+      this.needsInitialSeed = false;
+      if (remote.vaultBundle) {
+        this.vaultBundle = {
+          ...createDefaultVaultBundle(),
+          ...remote.vaultBundle,
+        };
+        writeLocalStorageVaultBundle(this.vaultBundle);
+      }
+      if (this.db) {
+        await this.flushAllToIdb(this.db, this.cache);
+      }
+      this.scheduleLocalStorageMirror(true);
+      this.emitChange({ type: 'restore' }, false);
+      if (mutated) {
+        for (const col of mutatedCollections) {
+          void chabokanSyncClient.pushUpsert(col, this.cache[col]);
+        }
+      }
+      return;
+    }
+
+    await chabokanSyncClient.pushSnapshot({
+      onlyIfEmpty: true,
+      dataset: this.cache,
+      vaultBundle: this.vaultBundle,
+    });
+  }
+
+  private startRemoteSyncPolling(): void {
+    if (typeof window === 'undefined' || this.remotePollingStarted) return;
+    this.remotePollingStarted = true;
+    window.setInterval(() => {
+      if (document.visibilityState !== 'visible' || chabokanSyncClient.isBusy()) return;
+      void (async () => {
+        const health = await chabokanSyncClient.checkHealth();
+        if (!health?.ok || !health.hasData) return;
+        const remoteRev = health.revision ?? 0;
+        if (remoteRev <= chabokanSyncClient.getRevision()) return;
+
+        const snap = await chabokanSyncClient.pullSnapshot();
+        if (!snap?.ok || !snap.dataset || !Array.isArray(snap.dataset.schools)) return;
+        this.cache = { ...createEmptyStore(), ...snap.dataset };
+        this.invalidateIndex();
+        if (snap.vaultBundle) {
+          this.vaultBundle = {
+            ...createDefaultVaultBundle(),
+            ...snap.vaultBundle,
+          };
+          writeLocalStorageVaultBundle(this.vaultBundle);
+        }
+        if (this.db) {
+          await this.flushAllToIdb(this.db, this.cache);
+        }
+        this.scheduleLocalStorageMirror(true);
+        this.emitChange({ type: 'external_sync' }, false);
+      })();
+    }, 4000);
+  }
+
   private async performInit(): Promise<StorageBackendMode> {
     if (typeof window === 'undefined' || typeof window.indexedDB === 'undefined') {
       const { mutated } = await this.ensureCacheSeededOrUpgraded();
@@ -1495,6 +1566,8 @@ export class LocalIndexedDBAdapter implements IDataRepository {
       if (mutated) {
         this.emitChange({ type: 'reset' }, false);
       }
+      await this.syncInitialWithChabokan();
+      this.startRemoteSyncPolling();
       return this.backendMode;
     }
 
@@ -1509,7 +1582,6 @@ export class LocalIndexedDBAdapter implements IDataRepository {
       );
 
       if (existingSchools.length > 0) {
-        // Parallel batched hydration from IndexedDB
         const hydrated = await this.hydrateAllFromIdbIntoCache(db);
         const { dataset: upgraded, mutated, mutatedCollections } =
           await hydrateMissingCollectionsAsync(hydrated);
@@ -1547,6 +1619,8 @@ export class LocalIndexedDBAdapter implements IDataRepository {
       this.backendMode = 'indexeddb';
       this.initialized = true;
       this.emitChange({ type: 'reset' }, false);
+      await this.syncInitialWithChabokan();
+      this.startRemoteSyncPolling();
       return this.backendMode;
     } catch {
       this.db = null;
@@ -1554,6 +1628,8 @@ export class LocalIndexedDBAdapter implements IDataRepository {
       this.backendMode = writeLocalStorageSnapshot(this.cache) ? 'localstorage' : 'memory';
       this.initialized = true;
       this.emitChange({ type: 'reset' }, false);
+      await this.syncInitialWithChabokan();
+      this.startRemoteSyncPolling();
       return this.backendMode;
     }
   }
@@ -1594,6 +1670,7 @@ export class LocalIndexedDBAdapter implements IDataRepository {
 
   private async persistVaultBundleToIdb(dbOverride?: IDBDatabase | null): Promise<void> {
     writeLocalStorageVaultBundle(this.vaultBundle);
+    void chabokanSyncClient.pushVaultBundle(this.vaultBundle);
     const targetDb = dbOverride ?? this.db;
     if (!targetDb || !targetDb.objectStoreNames.contains(VAULT_META_STORE)) return;
     try {
@@ -1749,6 +1826,7 @@ export class LocalIndexedDBAdapter implements IDataRepository {
       this.cache.schools.push(versioned);
     }
     await this.persistItemToIdb('schools', [versioned]);
+    void chabokanSyncClient.pushUpsert('schools', [versioned]);
     this.emitChange({ type: 'school_saved', collection: 'schools', schoolId: versioned.schoolId });
   }
 
@@ -1781,6 +1859,7 @@ export class LocalIndexedDBAdapter implements IDataRepository {
     this.cache.security_audit_logs = [sealed, ...this.cache.security_audit_logs].slice(0, 1000);
     this.invalidateIndex('security_audit_logs');
     await this.persistItemToIdb('security_audit_logs', [sealed]);
+    void chabokanSyncClient.pushUpsert('security_audit_logs', [sealed]);
     this.emitChange({ type: 'put', collection: 'security_audit_logs', schoolId: sealed.schoolId });
   }
 
@@ -1836,6 +1915,7 @@ export class LocalIndexedDBAdapter implements IDataRepository {
       }
     }
     await this.persistItemToIdb(collection, [versioned]);
+    void chabokanSyncClient.pushUpsert(collection, [versioned]);
     this.emitChange({ type: 'put', collection, schoolId: versioned.schoolId });
   }
 
@@ -1892,6 +1972,7 @@ export class LocalIndexedDBAdapter implements IDataRepository {
       }
     }
     await this.persistItemToIdb(collection, persistedItems);
+    void chabokanSyncClient.pushUpsert(collection, persistedItems);
     this.emitChange({ type: 'putMany', collection, schoolId: items[0]?.schoolId });
   }
 
@@ -1917,6 +1998,7 @@ export class LocalIndexedDBAdapter implements IDataRepository {
 
     list[idx] = softDeleted;
     await this.persistItemToIdb(collection, [softDeleted]);
+    void chabokanSyncClient.pushSoftDelete(collection, schoolId, id, softDeleted, false);
     this.emitChange({ type: 'delete', collection, schoolId });
   }
 
@@ -1986,6 +2068,7 @@ export class LocalIndexedDBAdapter implements IDataRepository {
 
     list[idx] = restored;
     await this.persistItemToIdb(collection, [restored]);
+    void chabokanSyncClient.pushSoftDelete(collection, schoolId, id, restored, true);
     this.emitChange({ type: 'restore_soft_delete', collection, schoolId });
     return true;
   }
@@ -2046,6 +2129,10 @@ export class LocalIndexedDBAdapter implements IDataRepository {
     this.cache = cloneDatasetShallow(newDataset);
     this.invalidateIndex();
     this.scheduleLocalStorageMirror(true);
+    void chabokanSyncClient.pushSnapshot({
+      dataset: this.cache,
+      vaultBundle: this.vaultBundle,
+    });
     this.emitChange({ type: 'restore' });
     if (this.db) {
       try {
@@ -2154,6 +2241,10 @@ export class LocalIndexedDBAdapter implements IDataRepository {
     }
 
     this.scheduleLocalStorageMirror(true);
+    void chabokanSyncClient.pushSnapshot({
+      dataset: this.cache,
+      vaultBundle: this.vaultBundle,
+    });
     this.emitChange({ type: 'restore', schoolId: payload.schoolId });
 
     if (this.db) {
@@ -2187,6 +2278,10 @@ export class LocalIndexedDBAdapter implements IDataRepository {
     this.needsInitialSeed = false;
     this.lsQuotaExceeded = false;
     this.scheduleLocalStorageMirror(true);
+    void chabokanSyncClient.pushSnapshot({
+      dataset: this.cache,
+      vaultBundle: this.vaultBundle,
+    });
     this.emitChange({ type: 'reset' });
     if (this.db) {
       try {
